@@ -43,6 +43,7 @@ mod statusline;
 mod symbols;
 mod table;
 mod table_ui;
+mod tex_highlight;
 mod textobject;
 mod theme;
 mod ui;

@@ -43,6 +43,7 @@ src/
   textobject.rs       `mi`/`mo` text objects (pure: rope + cursor -> char range)
   highlight.rs        tree-sitter highlighting; markdown.rs + sql_highlight.rs are
                       hand-written highlighters producing the same spans
+                      (as are tex_highlight.rs and git_highlight.rs)
   theme.rs            all renderer colours (theme::active()); config/themes/*.toml
   statusline.rs       config-driven status line modules
   ui.rs, popup*.rs, render_util.rs, table_ui.rs, notebook_ui.rs, vcs_ui.rs,

@@ -184,7 +184,7 @@ fn highlight_index(capture: &str) -> Option<usize> {
 /// Tree-sitter languages keep their parse tree between edits: [`edit`](Self::edit)
 /// records each change, and the next highlight re-parses only what changed,
 /// then runs the highlight query over just the requested lines.  Folds come
-/// from the same tree.  Markdown, SQL and git output use hand-written
+/// from the same tree.  Markdown, SQL, TeX and git output use hand-written
 /// highlighters instead.
 pub struct Highlighter {
     pub language: Option<Language>,
@@ -199,6 +199,10 @@ pub struct Highlighter {
     /// `*commit …*`, a `.diff`/`.patch` file), coloured by
     /// `crate::git_highlight`.
     pub git: bool,
+    /// True for TeX-family sources, coloured by `crate::tex_highlight`.
+    pub tex: bool,
+    /// True for `.bib` files, coloured by `crate::tex_highlight::highlight_bib`.
+    pub bibtex: bool,
     grammar: Option<Arc<Grammar>>,
     parser: Parser,
     tree: Option<ParsedTree>,
@@ -230,6 +234,8 @@ impl Highlighter {
             markdown: crate::markdown::is_markdown(path),
             sql: crate::sql_highlight::is_sql(path),
             git: crate::git_highlight::is_git_output(path),
+            tex: crate::tex_highlight::is_tex(path),
+            bibtex: crate::tex_highlight::is_bibtex(path),
             grammar,
             parser,
             tree: None,
@@ -254,7 +260,7 @@ impl Highlighter {
     /// True when highlights always cover the whole document (the hand-written
     /// highlighters), so scrolling never needs them recomputed.
     pub fn whole_document(&self) -> bool {
-        self.markdown || self.sql || self.git
+        self.markdown || self.sql || self.git || self.tex || self.bibtex
     }
 
     /// Forget the tree: the text was replaced wholesale (undo, reload, …).
@@ -313,6 +319,12 @@ impl Highlighter {
         }
         if self.git {
             return flatten(crate::git_highlight::highlight(rope));
+        }
+        if self.tex {
+            return flatten(crate::tex_highlight::highlight(rope));
+        }
+        if self.bibtex {
+            return flatten(crate::tex_highlight::highlight_bib(rope));
         }
         let Some(grammar) = self.grammar.clone() else { return Vec::new() };
         let Some(tree) = self.tree(rope, buffer_id) else { return Vec::new() };

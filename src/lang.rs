@@ -19,6 +19,8 @@ pub fn lang_to_ext(lang: &str) -> &'static str {
         "html" => "html",
         "css" => "css",
         "sql" => "sql",
+        "latex" => "tex",
+        "bibtex" => "bib",
         _ => "txt",
     }
 }
@@ -39,6 +41,10 @@ pub fn ext_to_lang(ext: &str) -> Option<&'static str> {
         "html" | "htm" => Some("html"),
         "css" => Some("css"),
         "sql" => Some("sql"),
+        "tex" | "latex" | "ltx" | "sty" | "cls" | "dtx" | "ins" | "mkiv" | "mkxl" | "mkii" => {
+            Some("latex")
+        }
+        "bib" => Some("bibtex"),
         _ => None,
     }
 }
