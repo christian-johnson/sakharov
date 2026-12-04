@@ -121,6 +121,7 @@ pub(super) fn comment_region(app: &mut App) {
         "python" | "toml" | "yaml" | "bash" => "# ",
         "rust" | "javascript" | "go" | "c" => "// ",
         "sql" => "-- ",
+        "latex" | "bibtex" => "% ",
         _ => {
             app.messages.show("No comment syntax known for this file type");
             return;
