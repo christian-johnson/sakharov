@@ -52,6 +52,8 @@ pub enum View {
     Notebook,
     /// Tabular data grid (CSV/TSV/parquet — see [`crate::table`]).
     Table,
+    /// A plot drawn from a grid's columns (see [`crate::plot`]).
+    Plot,
     /// The version-control view (see [`crate::vcs`]): the changes tree, the
     /// selected file's diff or conflicts, and the plan.
     Vcs,
@@ -69,7 +71,7 @@ impl View {
     pub fn has_text_buffer(self) -> bool {
         match self {
             View::Text | View::Notebook => true,
-            View::Table | View::Vcs => false,
+            View::Table | View::Plot | View::Vcs => false,
         }
     }
 }
@@ -300,6 +302,7 @@ mod tests {
         assert!(View::Text.has_text_buffer());
         assert!(View::Notebook.has_text_buffer());
         assert!(!View::Table.has_text_buffer());
+        assert!(!View::Plot.has_text_buffer());
         assert!(!View::Vcs.has_text_buffer());
     }
 }

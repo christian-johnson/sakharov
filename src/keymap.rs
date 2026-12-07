@@ -115,6 +115,8 @@ pub enum Layer {
     Sql,
     /// In a `*commit message*` buffer: `q` plans the commit and goes back.
     Commit,
+    /// A plot drawn from the grid: `q` goes back to the table.
+    Plot,
     /// The version-control view: the everyday git actions on single letters,
     /// and `b`/`s`/`L` prefixes for branches, stash and history.
     Vcs,
@@ -128,12 +130,13 @@ pub enum Layer {
 }
 
 impl Layer {
-    const ALL: [Layer; 11] = [
+    const ALL: [Layer; 12] = [
         Layer::Normal,
         Layer::Select,
         Layer::Notebook,
         Layer::NotebookCell,
         Layer::Table,
+        Layer::Plot,
         Layer::Cell,
         Layer::Sql,
         Layer::Commit,
@@ -150,6 +153,7 @@ impl Layer {
             Layer::Notebook => "notebook",
             Layer::NotebookCell => "notebook-cell",
             Layer::Table => "table",
+            Layer::Plot => "plot",
             Layer::Cell => "cell",
             Layer::Sql => "sql",
             Layer::Commit => "commit",
@@ -367,6 +371,12 @@ fn defaults() -> Vec<(&'static [Layer], &'static str, Command, Option<&'static s
         (&[Table], "s", C::TableToggleSparkline, None),
         // Backs out of a *computed* table to the one it came from.
         (&[Table], "q", C::TableCloseDerived, None),
+        (&[Table], "p", C::TablePlot(String::new()), Some("plot this column")),
+        (&[Table], "g p", C::TablePlotAgainst, Some("plot this column against another")),
+        // --- Plot view: motions move the cursor between bins/bars/columns ---
+        (&[Plot], "q", C::PlotClose, None),
+        (&[Plot], "s", C::PlotLogY, None),
+        (&[Plot], "S", C::PlotLogX, None),
         (&[Table], "g g", C::GotoFileStart, Some("first row")),
         (&[Table], "g e", C::GotoFileEnd, Some("last row")),
         (&[Table], "g h", C::MoveLineFirstNonWs, Some("first column")),

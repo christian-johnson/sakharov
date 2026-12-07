@@ -155,6 +155,9 @@ truncation        = "#565f89"  # the `…` on a clipped value (← ui.dim)
 numeric           = "#89ddff"  # values in numeric columns  (← ui.info)
 null              = "#565f89"  # the empty-cell stand-in    (← ui.dim)
 sparkline         = "#89ddff"  # header distribution glyphs (← table.numeric)
+plot              = "#89ddff"  # a plot's bars, dots, lines (← table.sparkline)
+plot_axis         = "#3b4261"  # a plot's axes and ticks    (← table.grid)
+plot_cursor       = "#e0af68"  # the bin/bar under the cursor (← ui.warning)
 
 # ---------------------------------------------------------------------------
 # Version-control view (`:vc`)

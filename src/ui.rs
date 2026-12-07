@@ -692,6 +692,12 @@ pub fn status_ctx(app: &App) -> crate::statusline::Ctx {
             (name, false, None, None)
         }
 
+        // Named like any computed view: `*plot sales by day*`.
+        crate::view::View::Plot => match app.plot.as_ref() {
+            Some(session) => (session.id.label().to_string(), false, None, None),
+            None => (app.buffer.display_name(), false, None, None),
+        },
+
         crate::view::View::Table => match app.table.as_ref() {
             // The grid's buffer is detached and has no path, so the name comes
             // from the session.  Read-only, hence never modified.
@@ -783,6 +789,17 @@ pub fn render_command(frame: &mut Frame, app: &App, area: Rect) {
                 PromptKind::NewNotebook => "New notebook".to_string(),
                 PromptKind::TableFilter => "Filter (> 100 · = oslo · ~ osl · null)".to_string(),
                 PromptKind::TableGroupBy => "Aggregate (sum qty, mean price)".to_string(),
+                PromptKind::PlotAgainst(kind) => {
+                    let (verb, hint) = match kind {
+                        Some(crate::plot::PairKind::Scatter) => ("Scatter", "x column"),
+                        Some(crate::plot::PairKind::Line) => ("Line plot of", "x column"),
+                        None => ("Plot", "[scatter|line] x column"),
+                    };
+                    match app.table.as_ref().and_then(|s| s.cursor_column_name()) {
+                        Some(y) => format!("{verb} {y} against ({hint})"),
+                        None => format!("{verb} against ({hint})"),
+                    }
+                }
                 // The prompt is also where bare `:attach` used to answer "what
                 // is attached?", so it still answers it.
                 PromptKind::Attach if !app.attachments.is_empty() => format!(
@@ -807,8 +824,27 @@ pub fn render_command(frame: &mut Frame, app: &App, area: Rect) {
         Mode::Search { forward } => {
             let prefix = if *forward { '/' } else { '?' };
             let count = app.search.matches.len();
+            let grid = match app.view() {
+                crate::view::View::Table => app.table.as_ref(),
+                crate::view::View::Text
+                | crate::view::View::Notebook
+                | crate::view::View::Plot
+                | crate::view::View::Vcs => None,
+            };
             let text = if app.search.query.is_empty() {
                 format!("{prefix}")
+            } else if let Some(session) = grid {
+                // The grid counts cells; a windowed source hasn't searched yet.
+                let at = (session.state.cursor_row, session.state.cursor_col);
+                let status = match &session.search {
+                    _ if session.source().is_windowed() => "Enter searches every row".to_string(),
+                    Some(s) => match s.hits.cells.binary_search(&at) {
+                        Ok(i) => format!("{}/{}", i + 1, s.hits.count_label()),
+                        Err(_) => "no matches".to_string(),
+                    },
+                    None => "no matches".to_string(),
+                };
+                format!("{prefix}{} [{status}]", app.search.query)
             } else if count == 0 {
                 format!("{prefix}{} [no matches]", app.search.query)
             } else {

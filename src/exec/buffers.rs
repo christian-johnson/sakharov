@@ -71,6 +71,14 @@ pub(super) fn teardown_current_buffer(app: &mut App) {
             }
         }
 
+        // A plot holds its data, read once, and the cursor.  Stashed like a
+        // table so switching buffers and back is not a re-read.
+        crate::view::View::Plot => {
+            if let Some(session) = app.plot.take() {
+                app.stashes.put(session.id.clone(), Stash::Plot(Box::new(session)));
+            }
+        }
+
         // The view holds no unsaved *file* state, but it does hold a plan
         // and the snapshot it was built against.  Both have to survive a
         // buffer switch, or the view is only usable in one sitting.
@@ -192,6 +200,11 @@ pub fn open_path(app: &mut App, path: &std::path::Path) {
         // `H`/`L` and the buffer picker land back on it rather than opening an
         // empty text buffer called `*git*`.
         super::vcs::open(app);
+    } else if app.stashes.view_of(&SourceId::of(path)) == Some(crate::view::View::Plot) {
+        // A plot is virtual too; it comes back from its stash or not at all.
+        if let Some(Stash::Plot(session)) = app.stashes.take(&SourceId::of(path)) {
+            super::plot::restore(app, *session);
+        }
     } else if app.stashes.view_of(&SourceId::of(path)) == Some(crate::view::View::Table) {
         // A derived table (a frequency table, later a query result) is virtual,
         // so it would otherwise fall into the special-buffer branch below and
@@ -599,6 +612,7 @@ pub(super) fn close_buffer(app: &mut App, force: bool) {
         // somewhere is the only place it makes sense to return to.  Without this they hit the refusal below and there is
         // no way out of them at all.
         if super::table::close_cell_buffer(app)
+            || super::plot::close(app)
             || super::table::close_derived_table(app)
             || super::sql::close_buffer(app)
             || super::vcs::close_transient_buffer(app)
@@ -730,7 +744,7 @@ fn check_disk_change(app: &mut App) -> bool {
     match app.view() {
         View::Text => {}
         // Bufferless views have no file; a notebook's buffer is one cell.
-        View::Notebook | View::Table | View::Vcs => return false,
+        View::Notebook | View::Table | View::Plot | View::Vcs => return false,
     }
     if app.notebook.is_some() {
         return false;

@@ -37,7 +37,7 @@ src/
   keymap.rs, input.rs key bindings + dispatch (per-view override layers)
   exec/               execute(app, cmd) — the ONLY place App is mutated by commands
                       (buffers, scroll, text, search, lsp, doctor, pickers, notebook,
-                      table, sql, attach, bridge, export, format, vcs)
+                      table, plot, sql, attach, bridge, export, format, vcs)
   buffer.rs           rope buffer, undo/redo, atomic file I/O
   motion.rs, indent.rs, fold.rs, jump.rs, selection.rs, mode.rs
   textobject.rs       `mi`/`mo` text objects (pure: rope + cursor -> char range)
@@ -50,7 +50,11 @@ src/
   lsp.rs, lsp_manager.rs   JSON-RPC client; multi-server feature routing
   notebook.rs, notebook_state.rs, compute/ (Python kernel + runner.py), kitty.rs
   table/              TableSource trait, layout (geometry), transform, summary,
-                      csv, duck/ (DuckDB source, connect, statement gate)
+                      search (cell matching), csv, duck/ (DuckDB source, connect,
+                      statement gate)
+  plot/               Plot data from a TableSource (mod), layout (bins, scales,
+                      ticks, cursor slots, readouts — the one geometry), time
+                      (date parsing/ticks); plot_ui.rs renders it
   vcs/                load → plan (projection) → derive → apply (only apply writes);
                       store (git reads, unreferenced objects), diff, tree, layout, state
   conflict/           build (from a vcs::Repo) → hunk → choice fold; never writes
@@ -96,7 +100,8 @@ src/
 - Renderer and scroll math share one geometry model per view and must agree
   row-for-row: `render_util::scan_wrap_rows`/`wrap_segments` (text),
   `nb_cell_height`/`cell_output_rows`/`OutputLimits` (notebook),
-  `table::layout` (grid), `vcs::layout`, `conflict::layout`.
+  `table::layout` (grid), `plot::layout` (plot; the cursor is clamped to its
+  slots), `vcs::layout`, `conflict::layout`.
 - Text the editor didn't write must be sanitised before it becomes a cell
   symbol (`render_util::sanitize_output` / `sanitize_source`,
   `table::layout::sanitize`) — raw control chars are emitted verbatim by the
@@ -143,7 +148,9 @@ src/
   A new `Transform` variant must extend `to_sql`, `apply_local`, **and**
   `pushdown_and_local_execution_agree`.
 - A windowed `TableSource` must say so (`is_windowed`); local computation over
-  it is refused.
+  it is refused. Search (`find_cells`) and plotting (`scan_columns`) are pushed
+  down for it; DuckDB addresses columns positionally (`positional()`), and the
+  pushed-down search must agree with reading the rows (pinned by a test).
 - The editor never handles credentials. `:attach` is local files, always
   `READ_ONLY`; remote data goes through the kernel bridge (`gv` / `:view`).
 - All DuckDB connections go through `duck::connect` / `open_readonly`; user
@@ -169,7 +176,8 @@ src/
 - Tests for `vcs/` and `conflict/` drive real temp repositories.
 
 ## Known gaps
-No split panes; no user-defined `[commands]`; table view has no search, no pivot, no column hide/resize;
+No split panes; no user-defined `[commands]`; table view has no pivot, no column hide/resize;
+plots are snapshots (no live refresh, no export, no colour-by-group);
 notebook cells assume width-1 chars and have no horizontal scroll; the
 version-control view and kernel-backed tables are snapshots (refresh manually);
 no push/pull/fetch, no line-level staging.

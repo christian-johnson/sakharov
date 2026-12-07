@@ -314,6 +314,9 @@ pub struct StatuslineConfig {
     /// `[statusline.vcs]` — the version-control view.
     #[serde(default = "default_vcs_layout")]
     pub vcs: StatuslineLayout,
+    /// `[statusline.plot]` — a plot drawn from the grid.
+    #[serde(default = "default_plot_layout")]
+    pub plot: StatuslineLayout,
     /// String inserted between adjacent modules.  Default `""` relies on each
     /// module's own padding (a single leading/trailing space) for visual
     /// separation.  Try `">"`, `"|"`, `"/"`, or `"\\"` for a powerline-inspired
@@ -349,6 +352,7 @@ impl StatuslineConfig {
             View::Notebook => self.notebook.clone(),
             View::Table => self.table.clone(),
             View::Vcs => self.vcs.clone(),
+            View::Plot => self.plot.clone(),
         }
     }
 }
@@ -393,6 +397,9 @@ fn default_vcs_layout() -> StatuslineLayout {
         &["spinner", "vcs_worktree", "vcs_selection"],
     )
 }
+fn default_plot_layout() -> StatuslineLayout {
+    StatuslineLayout::new(&["mode", "file"], &["spinner"])
+}
 fn default_notebook_layout() -> StatuslineLayout {
     StatuslineLayout::new(
         &["mode", "file"],
@@ -414,6 +421,7 @@ impl Default for StatuslineConfig {
             notebook: default_notebook_layout(),
             table: default_table_layout(),
             vcs: default_vcs_layout(),
+            plot: default_plot_layout(),
             separator: String::new(),
             styles: HashMap::new(),
         }

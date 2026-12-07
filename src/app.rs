@@ -585,6 +585,8 @@ pub struct App {
     pub table: Option<crate::exec::table::Session>,
     /// The open version-control view, when it owns the screen.
     pub vcs: Option<crate::vcs::state::VcsState>,
+    /// An open plot.  Like `table`, it owns the screen with `buffer` detached.
+    pub plot: Option<crate::plot::PlotSession>,
     /// Land on the first conflicted file once the repository has been read
     /// (`:conflicts`, or an apply that stopped on a conflict).
     pub vcs_want_conflict: bool,
@@ -697,8 +699,14 @@ impl App {
             !(self.vcs.is_some() && (self.table.is_some() || self.notebook.is_some())),
             "the version-control view must never share the screen with another view"
         );
+        debug_assert!(
+            !(self.plot.is_some() && (self.table.is_some() || self.notebook.is_some())),
+            "a plot must never share the screen with another view"
+        );
         if self.vcs.is_some() || self.jobs.vcs_load.is_some() {
             View::Vcs
+        } else if self.plot.is_some() {
+            View::Plot
         } else if self.table.is_some() {
             View::Table
         } else if self.in_notebook_nav() {
@@ -723,6 +731,7 @@ impl App {
             // which is what keeps it in the buffer list and reachable by H/L.
             View::Vcs => Some(SourceId::virtual_named(VCS_BUFFER)),
             View::Table => self.table.as_ref().map(|s| s.id.clone()),
+            View::Plot => self.plot.as_ref().map(|s| s.id.clone()),
             View::Notebook => self.notebook.as_ref().map(|(nb, _)| SourceId::of(&nb.path)),
             View::Text => self.buffer.path.as_deref().map(SourceId::of),
         }
@@ -853,6 +862,7 @@ impl App {
             table_cell_origin: None,
             nb_highlight: crate::notebook_ui::CellHighlightCache::default(),
             vcs: None,
+            plot: None,
             vcs_want_conflict: false,
             conflict_edit: None,
             graphics: GraphicsState::default(),
@@ -1315,7 +1325,7 @@ fn draw_frame(
 fn refresh_highlight_window(app: &mut App) {
     match app.view() {
         View::Text => {}
-        View::Notebook | View::Table | View::Vcs => return,
+        View::Notebook | View::Table | View::Plot | View::Vcs => return,
     }
     let visible = crate::ui::visible_char_ranges(app);
     let covered = app.highlight_window.as_ref().is_some_and(|(id, window)| {
@@ -1408,6 +1418,14 @@ fn draw_view(
             let chrome = chrome?;
             if let Some(session) = app.table.as_ref() {
                 crate::table_ui::render(f, chrome.content, session, &app.config.table);
+            }
+            ui::render_chrome(f, app, &chrome);
+            None
+        }
+        View::Plot => {
+            let chrome = chrome?;
+            if let Some(session) = app.plot.as_ref() {
+                crate::plot_ui::render(f, chrome.content, session);
             }
             ui::render_chrome(f, app, &chrome);
             None

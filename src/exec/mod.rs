@@ -9,6 +9,7 @@ pub(crate) mod grep;
 mod lsp;
 pub(crate) mod notebook;
 mod pickers;
+pub(crate) mod plot;
 mod scroll;
 mod search;
 pub(crate) mod settings;
@@ -124,6 +125,11 @@ pub fn execute(app: &mut App, cmd: &Command) {
     match app.view() {
         crate::view::View::Table => {
             if table::handle(app, cmd) {
+                return;
+            }
+        }
+        crate::view::View::Plot => {
+            if plot::handle(app, cmd) {
                 return;
             }
         }
@@ -1152,8 +1158,17 @@ pub fn execute(app: &mut App, cmd: &Command) {
         | Command::TableYankCell
         | Command::TableYankRow
         | Command::TableColumnSummary
-        | Command::TableColumnFrequency => {
+        | Command::TableColumnFrequency
+        | Command::TablePlot(_)
+        | Command::TableScatter(_)
+        | Command::TableLine(_)
+        | Command::TableHistogram(_)
+        | Command::TablePlotAgainst => {
             app.messages.show("No table open");
+            return;
+        }
+        Command::PlotClose | Command::PlotLogX | Command::PlotLogY => {
+            app.messages.show("No plot open");
             return;
         }
     }

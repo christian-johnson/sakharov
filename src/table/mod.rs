@@ -19,6 +19,7 @@ pub mod csv;
 #[cfg(feature = "dataframe")]
 pub mod duck;
 pub mod layout;
+pub mod search;
 pub mod state;
 pub mod summary;
 pub mod transform;
@@ -121,6 +122,35 @@ pub trait TableSource {
     fn is_windowed(&self) -> bool {
         false
     }
+
+    /// Search every row for cells containing `needle` (already lowercased —
+    /// see [`search::needle`]), or `None` to have the caller read the source
+    /// ([`search::find_local`]).
+    ///
+    /// The same contract as [`derive`](TableSource::derive): a windowed source
+    /// must answer here, because reading it would search only the screenful.
+    fn find_cells(&self, _needle: &str, _limit: usize) -> Option<Result<search::Hits, String>> {
+        None
+    }
+
+    /// Every row's values for `cols`, as text — the whole table, not a window —
+    /// or `None` to have the caller read the source cell by cell.
+    ///
+    /// At most `limit` rows: past that a source draws a uniform sample and
+    /// says how many rows it was drawn from ([`ColumnScan::sampled_from`]),
+    /// which is how a plot of a file larger than memory stays honest.
+    fn scan_columns(&self, _cols: &[usize], _limit: usize) -> Option<Result<ColumnScan, String>> {
+        None
+    }
+}
+
+/// What [`TableSource::scan_columns`] hands back.
+#[derive(Debug, Clone, Default)]
+pub struct ColumnScan {
+    /// One entry per row read, one value per requested column (empty = null).
+    pub rows: Vec<Vec<String>>,
+    /// `Some(total)` when `rows` is a sample of a table of `total` rows.
+    pub sampled_from: Option<usize>,
 }
 
 /// Infer a column's type from sampled values.

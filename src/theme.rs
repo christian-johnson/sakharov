@@ -285,6 +285,16 @@ pub struct TableSpec {
     /// Falls back to `table.numeric`.
     #[serde(default)]
     pub sparkline: Option<String>,
+    /// Bars, dots and lines of a plot (`p` in the grid). Falls back to
+    /// `table.sparkline`.
+    #[serde(default)]
+    pub plot: Option<String>,
+    /// A plot's axes, tick marks and tick labels. Falls back to `table.grid`.
+    #[serde(default)]
+    pub plot_axis: Option<String>,
+    /// The bin or bar under a plot's cursor. Falls back to `ui.warning`.
+    #[serde(default)]
+    pub plot_cursor: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -352,6 +362,10 @@ pub struct Theme {
     pub table_null: Color,
     /// Distribution sparkline in the second header row.
     pub table_sparkline: Color,
+    /// A plot's marks, its axes, and the bin/bar under its cursor.
+    pub table_plot: Color,
+    pub table_plot_axis: Color,
+    pub table_plot_cursor: Color,
 
     // --- Version-control view ---
     pub vcs_branch: Color,
@@ -627,6 +641,10 @@ pub fn resolve(spec: &ThemeSpec, fallback_name: &str) -> Theme {
     let table_null = pick(&[c(&spec.table.null)], dim);
     // Follows the numeric colour: the sparkline *is* the numeric column's shape.
     let table_sparkline = pick(&[c(&spec.table.sparkline)], table_numeric);
+    // A plot is the sparkline drawn large, so it starts from the same colour.
+    let table_plot = pick(&[c(&spec.table.plot)], table_sparkline);
+    let table_plot_axis = pick(&[c(&spec.table.plot_axis)], table_grid);
+    let table_plot_cursor = pick(&[c(&spec.table.plot_cursor)], warning);
 
     // --- Version-control view ---
     let vcs_hash = pick(&[c(&spec.vcs.hash)], info);
@@ -771,6 +789,9 @@ pub fn resolve(spec: &ThemeSpec, fallback_name: &str) -> Theme {
         table_numeric,
         table_null,
         table_sparkline,
+        table_plot,
+        table_plot_axis,
+        table_plot_cursor,
         modes,
         syntax,
     }

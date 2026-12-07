@@ -44,6 +44,8 @@ pub enum Stash {
     /// work, and losing it to a buffer switch would make the view unusable
     /// for anything taking more than one gesture.
     Vcs(Box<crate::vcs::state::VcsState>),
+    /// A plot: its data, read once, and the cursor.
+    Plot(Box<crate::plot::PlotSession>),
 }
 
 impl Stash {
@@ -55,6 +57,7 @@ impl Stash {
             Stash::Notebook(_) => View::Notebook,
             Stash::Table(_) => View::Table,
             Stash::Vcs(_) => View::Vcs,
+            Stash::Plot(_) => View::Plot,
         }
     }
 

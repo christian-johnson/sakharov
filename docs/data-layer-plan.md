@@ -555,7 +555,10 @@ The explorer must render "kernel busy" rather than appearing empty or hanging.
 
 ## D5 — Plotting
 
-*Needs D3, D0.4.*
+*Needs D3, D0.4.* **Built** (histogram, value counts, scatter, line; see
+`src/plot/` and "Plots" in `docs/commands.md`). Heatmaps and `imshow` are not;
+the pane refactor was not done first — a plot is a fourth single-owner view
+that `q` backs out of, like a computed table.
 
 Histograms, scatter, line, and 2D heatmaps drawn from any `TableSource` — so one
 command works identically on a CSV, a parquet file, and a kernel dataframe.

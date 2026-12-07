@@ -201,6 +201,11 @@ right = ["diagnostics", "spinner", "cell", "kernel"]
 left  = ["mode", "file", "table_shape", "table_transforms"]
 right = ["spinner", "table_column", "table_position"]
 
+# Layout used while a plot drawn from the grid (`p`) is open.
+[statusline.plot]
+left  = ["mode", "file"]
+right = ["spinner"]
+
 # Status line in the version-control view (`:vc`).
 #   vcs_head       the branch HEAD will be on once the plan is applied
 #                  (amber when detached)

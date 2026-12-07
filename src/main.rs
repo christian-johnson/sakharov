@@ -26,6 +26,8 @@ mod motion;
 mod notebook;
 mod notebook_state;
 mod notebook_ui;
+mod plot;
+mod plot_ui;
 mod popup;
 mod popup_input;
 mod popup_ui;

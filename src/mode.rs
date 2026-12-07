@@ -16,6 +16,9 @@ pub enum PromptKind {
     TableFilter,
     /// Group the table by its cursor column, with optional aggregates.
     TableGroupBy,
+    /// The x column to plot the cursor column against: the kind of plot
+    /// when one was asked for (`:scatter`, `:line`), else picked by the data.
+    PlotAgainst(Option<crate::plot::PairKind>),
     /// Path (and optional alias) of a local database file to attach read-only.
     Attach,
     /// Name for a new branch at HEAD.

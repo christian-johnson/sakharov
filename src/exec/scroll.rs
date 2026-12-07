@@ -63,6 +63,7 @@ pub fn update_scroll(app: &mut App) {
     // `app.scroll_row` against a buffer it isn't showing.
     match app.view() {
         crate::view::View::Table => return super::table::update_scroll(app),
+        crate::view::View::Plot => return super::plot::update_scroll(app),
 
         // The version-control view keeps an anchor per panel.
         crate::view::View::Vcs => return super::vcs::update_scroll(app),

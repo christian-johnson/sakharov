@@ -212,7 +212,7 @@ session's config, so `:set`, the toggles and `:config-reload` always agree.
 ### Custom key bindings
 
 `[keys.<layer>]` tables in the config bind key sequences to commands, in any
-layer: `normal`, `select`, `notebook`, `notebook-cell`, `table`, `cell`, `sql`,
+layer: `normal`, `select`, `notebook`, `notebook-cell`, `table`, `plot`, `cell`, `sql`,
 `commit`, `vcs`, `conflict`, `conflict-edit`. A view layer falls back to `normal` for keys it
 doesn't bind (`conflict` falls back to `vcs` first). Keys are a single character, a name (`Enter`, `Space`, `Esc`,
 `Tab`, `PgUp`, …) or modifiers plus a key (`ctrl+s`, `C-s`, `alt+x`); a
@@ -225,7 +225,7 @@ rebindable too:
 "ctrl+e" = "toggle word_wrap"
 
 [keys.table]
-"g p" = "table-peek-cell"
+"g y" = "table-peek-cell"
 ```
 
 A Ctrl chord or modified Enter bound in a *view* layer (`notebook`, `sql`, …)
@@ -421,6 +421,16 @@ Entering Insert (`i`) on a folded cell auto-unfolds it.
 | `undo-transform` | `u` | Drop the last sort/filter/group |
 | `clear-transforms` | `gx` | Drop every sort/filter/group (`:reset-table`) |
 | `close-derived-table` | `q` | Leave a computed table (e.g. a frequency table or a query result) and go back to where it came from — also what `:bd` does there (`:table-back`) |
+| `search-forward` / `search-backward` | `/`, `?` | Find cells containing the text (case-insensitive) — see [Searching the grid](#searching-the-grid) |
+| `search-next` / `search-prev` | `n`, `N` | Next / previous matching cell, row by row, wrapping |
+| `plot` | `p` | Plot the cursor column: a histogram of numbers or dates, value counts of text. `:plot col` plots another column; `:plot x y` plots `y` against `x`, as a line or a scatter by the data — see [Plots](#plots) |
+| `scatter` | — | Scatter plot: `:scatter x [y]` (`y` defaults to the cursor column); bare, it asks for the x column |
+| `line` | — | Line plot, points joined in x order: `:line x [y]`; bare, it asks for the x column |
+| `histogram` | — | Histogram of the cursor column, or `:histogram col` (`:hist`); value counts for text |
+| `plot-against` | `gp` | Plot the cursor column against another — prompts for the x column, optionally after `scatter` or `line` (`:against`) |
+| `plot-close` | `q` (in a plot) | Leave a plot and go back to the table it was drawn from — also what `:bd` does there (`:plot-back`) |
+| `plot-log-y` | `s` (in a plot) | Put the y axis on a log scale; again for linear (`:log-y`). A histogram's counts, a scatter/line plot's y column |
+| `plot-log-x` | `S` (in a plot) | Put the x axis on a log scale; again for linear (`:log-x`). A histogram's values (log-width bins), value-count bars' counts, a scatter/line plot's x column |
 | `sql` | `q` closes it | Open the SQL scratch buffer (`:query`, `:sql-buffer`) |
 | `run-query` | `Ctrl+E`, `Shift+Enter`, `Ctrl+Enter` (in the SQL buffer, also from Insert) | Run the statement at the cursor (or the selection) and show the result as a grid (`:sql-run`) |
 | `kernel-variables` | `gv` | List the kernel's variables; `Enter` opens a dataframe as a grid (`:vars`, `:variables`) |
@@ -470,6 +480,66 @@ means "contains". Aggregates for `gr` read `sum qty, mean price` — `count`, `s
 Summaries scan at most `summary_max_rows` rows (a summary is a full column scan,
 and the sparkline needs one per visible column); the panel names the number of
 rows it actually covered whenever that is fewer than the table holds.
+
+### Searching the grid
+
+`/` (and `?` backward) finds **cells** whose text contains what you type,
+ignoring case. A match is the whole cell, highlighted, with the cursor on it —
+the grid draws values truncated to their column, so the match may sit in the
+part you can't see (`gk` peeks the full text). `Enter` keeps the match, `Esc`
+puts the cursor back where it was, `n`/`N` step through the matches row by row
+and wrap around, and `Esc` afterwards turns the highlight off. The query is
+the same one text search uses, so `n` repeats it after a buffer switch.
+
+It searches the table *as you see it*: after a filter, only the rows that
+passed; a sort or filter clears the highlight, and `n` searches the new order.
+A table held in memory (a CSV read by the built-in parser) is searched as you
+type. A DuckDB-backed one — parquet, `engine = "duckdb"`, a query result — is
+searched by DuckDB over every row when you press `Enter`, never just the rows
+on screen. A search stops recording after a million matching cells and says so
+(`Match 1/1000000+`).
+
+### Plots
+
+`p` plots the cursor column. A numeric column (or a column of dates) becomes a
+**histogram**; a text column becomes **value counts**, one horizontal bar per
+value, most frequent first. `gp` plots the cursor column against another — you
+type the x column — as a **line** when x is dates or rises row by row (a step
+counter, a timestamp) and a **scatter** otherwise; start the answer with
+`scatter` or `line` to choose. On the command line, `:plot price`,
+`:plot date revenue`, `:scatter weight height`, `:line step loss`; a column
+name with a space is written in double quotes.
+
+The plot is drawn from the table *as you see it*, so filter first to plot a
+subset. It is a snapshot taken when you press `p`. Dates are read from ISO
+8601 text (`2024-03-05`, `2024-03-05 14:00:00`, with or without `T`, a zone
+offset, or `/` separators) and DuckDB's date and timestamp columns.
+
+Inside the plot, `h`/`l` (or `j`/`k`) move a cursor over the histogram bins,
+the bars, or the screen columns of a scatter/line plot, and the bottom line
+reads out what is under it — a bin's range and count, a bar's value and share,
+or the points in that column. `w`/`b` move a tenth of the way, `0`/`$` (or
+`gg`/`ge`) to either end. `y` copies the readout. `q` (or `:bd`) goes back to
+the table, cursor and transforms as you left them.
+
+`s` puts the y axis on a log scale and `S` the x axis; again for linear, and
+the title says which are on. On a histogram, `s` is how a bin of 3 stays
+visible next to one of 30,000, and `S` bins in log steps — the shape of a
+price or a latency that spans decades. Value-count bars run across, so their
+counts are `S`. On a scatter or line plot, either column. A log axis has no
+place for zero or negatives: they are left out and the caption counts them.
+Dates and categories have no log scale, and a column with no positive values
+none either — the key says so instead.
+
+Histograms are binned by the Freedman–Diaconis rule, capped by the screen's
+width; integers spanning fewer values than there are columns get one bin per
+value. Scatter and line plots are braille, two dots across and four down per
+character cell. A plot reads at most 500,000 rows: past that a DuckDB source is
+sampled uniformly and an in-memory table is read at an even stride, and the
+caption says so — as it does for empty or unreadable values it skipped. Colours
+are `plot`, `plot_axis` and `plot_cursor` under `[table]` in a theme.
+
+A plot never writes anything; to keep a figure, plot it in a notebook cell.
 
 ## SQL and other data formats
 

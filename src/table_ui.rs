@@ -69,7 +69,8 @@ pub fn render(frame: &mut Frame, area: Rect, session: &Session, cfg: &TableConfi
         if y >= area.y + area.height {
             break;
         }
-        let line = data_line(&geom, source, state, cfg, row, area.width);
+        let hits = session.search.as_ref().map(|s| &s.hits);
+        let line = data_line(&geom, source, state, cfg, hits, row, area.width);
         frame.render_widget(
             Paragraph::new(line),
             Rect { y, height: 1, ..area },
@@ -137,6 +138,7 @@ fn data_line<'a>(
     source: &'a dyn TableSource,
     state: &crate::table::TableState,
     cfg: &TableConfig,
+    hits: Option<&crate::table::search::Hits>,
     row: usize,
     width: u16,
 ) -> Line<'a> {
@@ -181,6 +183,10 @@ fn data_line<'a>(
         let mut style = row_style;
         if on_cursor {
             style = style.bg(th.table_cursor_bg).fg(theme::contrast_fg(th.table_cursor_bg));
+        } else if hits.is_some_and(|h| h.contains(row, vis.idx)) {
+            // The whole cell, not a character range: the match may sit in the
+            // part of the value the column truncated away.
+            style = style.patch(theme::search_match_style());
         } else if empty {
             style = style.fg(th.table_null);
         } else if numeric {

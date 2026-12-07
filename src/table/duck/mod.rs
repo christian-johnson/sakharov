@@ -41,7 +41,7 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use duckdb::{Config, Connection};
 
-use crate::table::{Column, ColumnType, TableSource};
+use crate::table::{search::Hits, Column, ColumnScan, ColumnType, TableSource};
 
 /// Rows fetched per round trip.  A window rather than a page: scrolling one row
 /// past the edge should not cost a query, so the window is a good deal larger
@@ -287,6 +287,88 @@ impl DuckDbSource {
         }
     }
 
+    /// `(sql) AS "t"("c0", "c1", …)` — the query with its columns renamed by
+    /// position, so a result with two columns of the same name (or a name no
+    /// identifier quoting survives) can still be addressed one column at a time.
+    fn positional(&self) -> String {
+        let names: Vec<String> = (0..self.columns.len()).map(|i| format!("\"c{i}\"")).collect();
+        format!("({}) AS \"t\"({})", self.sql, names.join(", "))
+    }
+
+    /// See [`TableSource::find_cells`].
+    ///
+    /// `row_number() OVER ()` numbers rows in the order the engine produces
+    /// them, which is the order `LIMIT … OFFSET` windows them in — so a hit's
+    /// row is the row the grid shows it on.  (Pinned by
+    /// `pushed_down_search_agrees_with_reading_the_rows`.)
+    fn find_cells_sql(&self, needle: &str, limit: usize) -> Result<Hits> {
+        let n = self.columns.len();
+        let test = |i: usize| format!("strpos(lower(CAST(\"c{i}\" AS VARCHAR)), $1) > 0");
+        let flags: Vec<String> = (0..n).map(|i| format!("coalesce({}, false)", test(i))).collect();
+        let any: Vec<String> = (0..n).map(test).collect();
+        // One row past the limit's worth of rows is enough to know whether the
+        // cell list was cut short: every returned row holds at least one hit.
+        let sql = format!(
+            "SELECT \"__rn\", {flags} FROM ( \
+                SELECT row_number() OVER () - 1 AS \"__rn\", * FROM {src} \
+             ) WHERE {any} ORDER BY \"__rn\" LIMIT {rows}",
+            flags = flags.join(", "),
+            src = self.positional(),
+            any = any.join(" OR "),
+            rows = limit.min(i64::MAX as usize - 1) + 1,
+        );
+        let mut stmt = self.conn.prepare(&sql).context("preparing the search")?;
+        let mut rows = stmt.query([needle]).context("running the search")?;
+        let mut hits = Hits::default();
+        while let Some(row) = rows.next().context("reading a search hit")? {
+            let rn: i64 = row.get(0)?;
+            for col in 0..n {
+                if row.get::<usize, bool>(col + 1).unwrap_or(false) {
+                    if hits.cells.len() == limit {
+                        hits.truncated = true;
+                        return Ok(hits);
+                    }
+                    hits.cells.push((rn.max(0) as usize, col));
+                }
+            }
+        }
+        Ok(hits)
+    }
+
+    /// See [`TableSource::scan_columns`].  Past `limit` rows, a reservoir
+    /// sample: a uniform one, rather than the first `limit` rows, which in a
+    /// time-ordered file would plot only its beginning.
+    fn scan_columns_sql(&self, cols: &[usize], limit: usize) -> Result<ColumnScan> {
+        if let Some(&bad) = cols.iter().find(|&&c| c >= self.columns.len()) {
+            bail!("no column {bad}");
+        }
+        let total = match self.total {
+            Some(n) => n,
+            None => count(&self.conn, &self.sql)?,
+        };
+        let proj: Vec<String> = cols.iter().map(|c| format!("CAST(\"c{c}\" AS VARCHAR)")).collect();
+        let sample = if total > limit {
+            format!(" USING SAMPLE reservoir({limit} ROWS) REPEATABLE (1)")
+        } else {
+            String::new()
+        };
+        let sql = format!("SELECT {} FROM {}{sample}", proj.join(", "), self.positional());
+        let mut stmt = self.conn.prepare(&sql).context("preparing the column scan")?;
+        let mut rows = stmt.query([]).context("scanning the columns")?;
+        let mut out = ColumnScan {
+            rows: Vec::new(),
+            sampled_from: (total > limit).then_some(total),
+        };
+        while let Some(row) = rows.next().context("reading a row")? {
+            out.rows.push(
+                (0..cols.len())
+                    .map(|i| row.get::<usize, Option<String>>(i).unwrap_or(None).unwrap_or_default())
+                    .collect(),
+            );
+        }
+        Ok(out)
+    }
+
     /// Row windows fetched so far — for the test that pins the windowing.
     #[cfg(test)]
     pub fn fetch_count(&self) -> usize {
@@ -350,6 +432,16 @@ impl TableSource for DuckDbSource {
         Self::query(conn, sql, self.label.clone())
             .ok()
             .map(|s| Box::new(s) as Box<dyn TableSource>)
+    }
+
+    /// Search pushed down: the engine tests every row, and reports the matching
+    /// cells by row *position* — the same position `fetch` windows by.
+    fn find_cells(&self, needle: &str, limit: usize) -> Option<Result<Hits, String>> {
+        Some(self.find_cells_sql(needle, limit).map_err(|e| format!("Search failed: {e:#}")))
+    }
+
+    fn scan_columns(&self, cols: &[usize], limit: usize) -> Option<Result<ColumnScan, String>> {
+        Some(self.scan_columns_sql(cols, limit).map_err(|e| format!("Reading the columns failed: {e:#}")))
     }
 
     fn describe(&self) -> String {
@@ -778,5 +870,98 @@ mod tests {
         assert_eq!(column_type("TIMESTAMP"), ColumnType::Text);
         assert_eq!(column_type("STRUCT(a INTEGER)"), ColumnType::Text);
     }
-}
 
+    /// Every cell of `src`, read through the grid's own windowing.
+    fn read_through_windows(src: &mut DuckDbSource) -> Vec<Vec<String>> {
+        let total = src.loaded_rows();
+        let mut out = Vec::with_capacity(total);
+        let mut row = 0;
+        while row < total {
+            let end = (row + WINDOW).min(total);
+            src.ensure_rows(row..end);
+            for r in row..end {
+                out.push(
+                    (0..src.columns().len())
+                        .map(|c| src.cell(r, c).unwrap_or("").to_string())
+                        .collect(),
+                );
+            }
+            row = end;
+        }
+        out
+    }
+
+    /// The pushed-down search must name the rows the grid draws the matches
+    /// on.  Over a parquet file big enough to be scanned in parallel, so a
+    /// numbering that drifted from the window order would show up here.
+    #[test]
+    fn pushed_down_search_agrees_with_reading_the_rows() {
+        let dir = std::env::temp_dir().join(format!("sv-duck-search-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("big.parquet");
+        {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(&format!(
+                "COPY (SELECT i AS id, CASE WHEN i % 997 = 0 THEN 'Needle' || i ELSE 'hay' END AS a, \
+                        CASE WHEN i % 1499 = 0 THEN 'xNEEDLEx' END AS b \
+                 FROM range(0, 300000) t(i)) TO '{}' (FORMAT PARQUET, ROW_GROUP_SIZE 10000)",
+                path.display(),
+            ))
+            .expect("write the parquet fixture");
+        }
+        let mut src = DuckDbSource::open_file(&path).expect("open the parquet");
+        let pushed = src
+            .find_cells(&crate::table::search::needle("needle"), usize::MAX)
+            .expect("a duckdb source searches itself")
+            .expect("the search runs");
+        assert!(!pushed.truncated);
+
+        let rows = read_through_windows(&mut src);
+        let mut local = Vec::new();
+        for (r, row) in rows.iter().enumerate() {
+            for (c, cell) in row.iter().enumerate() {
+                if crate::table::search::cell_matches(cell, "needle") {
+                    local.push((r, c));
+                }
+            }
+        }
+        assert!(local.len() > 400, "the fixture should have plenty of hits");
+        assert_eq!(pushed.cells, local);
+
+        // The limit cuts the list and says so.
+        let capped = src.find_cells("needle", 10).unwrap().unwrap();
+        assert_eq!(capped.cells, local[..10]);
+        assert!(capped.truncated);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_reaches_duplicate_column_names_and_numbers() {
+        let src = DuckDbSource::query(mem(), "SELECT 1 AS a, 'x' AS a, 42.5 AS n", "q").unwrap();
+        let hits = src.find_cells("x", 100).unwrap().unwrap();
+        assert_eq!(hits.cells, vec![(0, 1)]);
+        // A number matches as the text the grid draws for it.
+        let hits = src.find_cells("42.5", 100).unwrap().unwrap();
+        assert_eq!(hits.cells, vec![(0, 2)]);
+    }
+
+    #[test]
+    fn a_column_scan_reads_every_row_or_says_it_sampled() {
+        let src = DuckDbSource::query(
+            mem(),
+            "SELECT i AS x, i * 2 AS y, NULL AS z FROM range(0, 1000) t(i)",
+            "q",
+        )
+        .unwrap();
+        let all = src.scan_columns(&[1, 2], 5000).unwrap().unwrap();
+        assert_eq!(all.rows.len(), 1000);
+        assert_eq!(all.sampled_from, None);
+        assert_eq!(all.rows[3], vec!["6".to_string(), String::new()]);
+
+        let sample = src.scan_columns(&[0], 100).unwrap().unwrap();
+        assert_eq!(sample.rows.len(), 100);
+        assert_eq!(sample.sampled_from, Some(1000));
+        assert!(src.scan_columns(&[9], 10).unwrap().is_err());
+    }
+}

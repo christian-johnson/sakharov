@@ -1,15 +1,34 @@
-use crate::{app::App, mode::Mode, selection::Selection};
+use crate::{app::App, mode::Mode, selection::Selection, view::View};
+
+/// Whether the search keys act on the grid rather than on `app.buffer`.
+///
+/// Exhaustive on purpose (see `crate::view`).  The query itself is shared —
+/// `app.search.query` is what Search mode edits in every view, so `n` after
+/// switching buffers repeats the same search — but what it is matched against
+/// is the view's.
+fn on_grid(app: &App) -> bool {
+    match app.view() {
+        View::Table => true,
+        View::Text | View::Notebook | View::Vcs | View::Plot => false,
+    }
+}
 
 /// `/` or `?`: start typing a query, remembering where to come back to.
 pub(super) fn begin(app: &mut App, forward: bool) {
     app.search.origin = Some((app.selection, std::mem::take(&mut app.search.query)));
     app.mode = Mode::Search { forward };
+    if on_grid(app) {
+        return grid::begin(app);
+    }
     search_compute_matches(app);
 }
 
 /// The query changed: land on the first match from where the search began,
 /// or back there when nothing matches.
 pub fn search_update(app: &mut App, forward: bool) {
+    if on_grid(app) {
+        return grid::update(app, forward);
+    }
     search_compute_matches(app);
     let Some((origin, _)) = app.search.origin else { return };
     let from = origin.head;
@@ -31,8 +50,12 @@ pub fn search_update(app: &mut App, forward: bool) {
 
 /// Enter: keep the match the cursor is on.
 pub fn search_confirm(app: &mut App) {
+    let forward = matches!(app.mode, Mode::Search { forward: true });
     app.search.origin = None;
     app.mode = Mode::Normal;
+    if on_grid(app) {
+        return grid::confirm(app, forward);
+    }
     if app.search.query.is_empty() {
         return;
     }
@@ -46,12 +69,15 @@ pub fn search_confirm(app: &mut App) {
 
 /// Esc: back to where the search began, with the previous query.
 pub fn search_cancel(app: &mut App) {
-    if let Some((origin, query)) = app.search.origin.take() {
+    if on_grid(app) {
+        grid::cancel(app);
+    } else if let Some((origin, query)) = app.search.origin.take() {
         app.selection = origin;
         app.search.query = query;
         search_compute_matches(app);
         super::update_scroll(app);
     }
+    app.search.origin = None;
     app.mode = Mode::Normal;
 }
 
@@ -59,6 +85,9 @@ pub fn search_cancel(app: &mut App) {
 pub(super) fn clear_highlight(app: &mut App) {
     app.search.matches.clear();
     app.search.searched = None;
+    if let Some(session) = app.table.as_mut() {
+        session.search = None;
+    }
 }
 
 /// Recompute `app.search.matches` for the current query across the whole buffer.
@@ -96,6 +125,9 @@ pub fn search_compute_matches(app: &mut App) {
 
 /// Jump to the next (or previous if `reverse`) search match relative to cursor.
 pub fn search_jump(app: &mut App, reverse: bool) {
+    if on_grid(app) {
+        return grid::jump(app, reverse);
+    }
     // The text was edited (or another buffer opened) since the last search.
     if !app.search.is_current(&app.buffer.rope) {
         search_compute_matches(app);
@@ -125,6 +157,142 @@ pub fn search_jump(app: &mut App, reverse: bool) {
         count,
         app.search.query,
     ));
+}
+
+// ---------------------------------------------------------------------------
+// The grid
+// ---------------------------------------------------------------------------
+
+/// `/`, `?`, `n` and `N` in the table view: a match is a cell (see
+/// [`crate::table::search`]), and the cursor cell is what moves.
+///
+/// A source that holds its rows is searched as the query is typed, like text.
+/// A windowed one is searched by its engine, over the whole table — a query
+/// per keystroke there would be a full scan per keystroke — so it runs on
+/// `Enter` instead.
+mod grid {
+    use super::App;
+    use crate::exec::table::{update_scroll, GridSearch};
+    use crate::table::search::{self as ts, MAX_HITS};
+
+    pub(super) fn begin(app: &mut App) {
+        let Some(session) = app.table.as_mut() else { return };
+        session.search_origin = Some((session.state.cursor_row, session.state.cursor_col));
+        // The highlight follows what is being typed, starting from nothing.
+        session.search = None;
+        if session.source().is_windowed() {
+            app.messages.show("Enter searches every row");
+        }
+    }
+
+    /// Make the session's hits describe `app.search.query`, searching only
+    /// when they don't already.
+    fn refresh(app: &mut App) -> Result<(), String> {
+        let needle = ts::needle(&app.search.query);
+        let Some(session) = app.table.as_mut() else { return Ok(()) };
+        if needle.is_empty() {
+            session.search = None;
+            return Ok(());
+        }
+        if session.search.as_ref().is_some_and(|s| s.needle == needle) {
+            return Ok(());
+        }
+        let hits = ts::find(session.source(), &needle, MAX_HITS)?;
+        session.search = Some(GridSearch { needle, hits });
+        Ok(())
+    }
+
+    /// Put the cursor on the hit nearest `from`, or on `from` itself when there
+    /// is none.  Returns the hit's index.
+    fn land(app: &mut App, from: (usize, usize), forward: bool, inclusive: bool) -> Option<usize> {
+        let session = app.table.as_mut()?;
+        let found = session.search.as_ref().and_then(|s| {
+            let idx = s.hits.nearest(from, forward, inclusive)?;
+            Some((idx, s.hits.cells[idx]))
+        });
+        let (row, col) = found.map_or(from, |(_, cell)| cell);
+        session.state.cursor_row = row;
+        session.state.cursor_col = col;
+        update_scroll(app);
+        found.map(|(idx, _)| idx)
+    }
+
+    fn origin(app: &App) -> (usize, usize) {
+        app.table.as_ref().map_or((0, 0), |s| {
+            s.search_origin.unwrap_or((s.state.cursor_row, s.state.cursor_col))
+        })
+    }
+
+    fn windowed(app: &App) -> bool {
+        app.table.as_ref().is_some_and(|s| s.source().is_windowed())
+    }
+
+    pub(super) fn update(app: &mut App, forward: bool) {
+        if windowed(app) {
+            return;
+        }
+        if let Err(why) = refresh(app) {
+            app.messages.show(why);
+            return;
+        }
+        let from = origin(app);
+        land(app, from, forward, true);
+    }
+
+    pub(super) fn confirm(app: &mut App, forward: bool) {
+        let from = origin(app);
+        if let Some(session) = app.table.as_mut() {
+            session.search_origin = None;
+        }
+        if app.search.query.is_empty() {
+            return;
+        }
+        if let Err(why) = refresh(app) {
+            app.messages.show(why);
+            return;
+        }
+        let idx = land(app, from, forward, true);
+        report(app, idx);
+    }
+
+    pub(super) fn cancel(app: &mut App) {
+        let from = origin(app);
+        if let Some((_, query)) = app.search.origin.take() {
+            app.search.query = query;
+        }
+        if let Some(session) = app.table.as_mut() {
+            session.search_origin = None;
+            session.search = None;
+            session.state.cursor_row = from.0;
+            session.state.cursor_col = from.1;
+        }
+        update_scroll(app);
+    }
+
+    pub(super) fn jump(app: &mut App, reverse: bool) {
+        if app.search.query.is_empty() {
+            return;
+        }
+        if let Err(why) = refresh(app) {
+            app.messages.show(why);
+            return;
+        }
+        let at = app
+            .table
+            .as_ref()
+            .map_or((0, 0), |s| (s.state.cursor_row, s.state.cursor_col));
+        let idx = land(app, at, !reverse, false);
+        report(app, idx);
+    }
+
+    fn report(app: &mut App, idx: Option<usize>) {
+        let query = app.search.query.clone();
+        let count = app.table.as_ref().and_then(|s| s.search.as_ref()).map(|s| s.hits.count_label());
+        app.messages.show(match (idx, count) {
+            (Some(i), Some(n)) => format!("Match {}/{n} for \"{query}\"", i + 1),
+            _ => format!("No matches for \"{query}\""),
+        });
+    }
 }
 
 #[cfg(test)]

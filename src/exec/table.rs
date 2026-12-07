@@ -65,6 +65,20 @@ pub struct Session {
     /// recomputes instead of reporting stale statistics.
     summaries: std::collections::HashMap<usize, ColumnSummary>,
     summaries_rows: usize,
+    /// The last `/` search's matches over the data in view.  Dropped whenever
+    /// the data changes shape (a transform), since a hit is a cell position;
+    /// `n` recomputes it.
+    pub search: Option<GridSearch>,
+    /// While a query is being typed: the cell the search started from, which
+    /// `Esc` puts the cursor back on.
+    pub(super) search_origin: Option<(usize, usize)>,
+}
+
+/// The matches of one query over one session's data.
+pub struct GridSearch {
+    /// The query as matched ([`table::search::needle`]).
+    pub needle: String,
+    pub hits: table::search::Hits,
 }
 
 impl Session {
@@ -80,6 +94,8 @@ impl Session {
             drill: None,
             summaries: std::collections::HashMap::new(),
             summaries_rows: 0,
+            search: None,
+            search_origin: None,
         }
     }
 
@@ -110,6 +126,7 @@ impl Session {
         self.base = source;
         self.derived = None;
         self.stack.clear();
+        self.search = None;
     }
 
     /// The transforms currently applied, innermost first.
@@ -188,6 +205,8 @@ impl Session {
         // Statistics describe the data in view, and that is now different data.
         self.summaries.clear();
         self.summaries_rows = usize::MAX;
+        // So do search hits, which are cell positions in it.
+        self.search = None;
         match failure {
             Some(why) => Err(why),
             None => Ok(()),
@@ -745,7 +764,15 @@ pub(super) fn close_derived_table(app: &mut App) -> bool {
 /// `app.buffer` so nothing in the editor holds a writable handle on the data.
 fn enter_table_view(app: &mut App) {
     super::teardown_current_buffer(app);
+    detach_buffer(app);
+}
+
+/// Replace `app.buffer` with a detached, path-less one — what every bufferless
+/// view (the grid, a plot) shows over — and drop the per-buffer state that
+/// described the text that was there.  Call after `teardown_current_buffer`.
+pub(super) fn detach_buffer(app: &mut App) {
     app.table = None;
+    app.plot = None;
     app.table_cell_origin = None;
 
     // Detached buffer: the table view renders from the source, and nothing that
@@ -1223,6 +1250,40 @@ pub(super) fn handle(app: &mut App, cmd: &Command) -> bool {
         Command::GotoLine(n) => {
             let target = n.saturating_sub(1);
             moved(app, &|s| s.cursor_row = target);
+        }
+        // `/` and `?` find cells; `n`/`N` step between them (see
+        // `exec::search`, which owns the query either way).
+        Command::SearchForward | Command::SearchBackward => {
+            super::search::begin(app, matches!(cmd, Command::SearchForward));
+            return true;
+        }
+        Command::SearchNext | Command::SearchPrev => {
+            super::search::search_jump(app, matches!(cmd, Command::SearchPrev));
+            return true;
+        }
+        Command::TablePlot(spec) => {
+            super::plot::plot_from_table(app, spec);
+            return true;
+        }
+        Command::TablePlotAgainst => {
+            super::plot::prompt_against(app, None);
+            return true;
+        }
+        Command::TableScatter(spec) | Command::TableLine(spec) => {
+            let (kind, word) = match cmd {
+                Command::TableScatter(_) => (crate::plot::PairKind::Scatter, "scatter"),
+                _ => (crate::plot::PairKind::Line, "line"),
+            };
+            if spec.trim().is_empty() {
+                super::plot::prompt_against(app, Some(kind));
+            } else {
+                super::plot::plot_from_table(app, &format!("{word} {spec}"));
+            }
+            return true;
+        }
+        Command::TableHistogram(spec) => {
+            super::plot::plot_from_table(app, &format!("hist {spec}"));
+            return true;
         }
         // The palette's generic "yank" is the cell here — the grid has no text
         // selection for it to mean anything else.
@@ -2193,15 +2254,226 @@ mod tests {
         }
     }
 
+    /// Type `keys` as key presses (`\n` is Enter, `\x1b` is Esc).
+    fn keys(app: &mut App, keys: &str) {
+        use crossterm::event::{KeyCode, KeyEvent};
+        for c in keys.chars() {
+            let code = match c {
+                '\n' => KeyCode::Enter,
+                '\x1b' => KeyCode::Esc,
+                c => KeyCode::Char(c),
+            };
+            crate::input::handle_key(app, KeyEvent::from(code));
+        }
+    }
+
+    const CITIES: &str = "city,note,n\noslo,cold,1\nbergen,rain,2\nlima,warm,3\nOslo,Oslo again,4\n";
+
+    /// `/` searches cells as the query is typed, `Enter` keeps the match,
+    /// `n`/`N` step through the rest in row-major order and wrap.
     #[test]
-    fn search_says_it_is_not_built_yet_rather_than_searching_nothing() {
-        let mut app = app_with_table(3, 2);
-        assert!(handle(&mut app, &Command::SearchForward));
+    fn slash_finds_cells_and_n_steps_between_them() {
+        let mut app = app_with_csv(CITIES);
+        keys(&mut app, "/osl");
+        assert!(matches!(app.mode, crate::mode::Mode::Search { .. }));
+        assert_eq!(cursor(&app), (0, 0), "the first match, case-insensitively");
+        keys(&mut app, "\n");
         assert_eq!(app.mode, crate::mode::Mode::Normal);
-        assert!(app
-            .messages
-            .current()
-            .is_some_and(|m| m.contains("isn't implemented")));
+        assert_eq!(app.messages.current(), Some("Match 1/3 for \"osl\""));
+        let hits = &app.table.as_ref().unwrap().search.as_ref().unwrap().hits;
+        assert_eq!(hits.cells, vec![(0, 0), (3, 0), (3, 1)]);
+
+        keys(&mut app, "n");
+        assert_eq!(cursor(&app), (3, 0));
+        keys(&mut app, "n");
+        assert_eq!(cursor(&app), (3, 1));
+        keys(&mut app, "n");
+        assert_eq!(cursor(&app), (0, 0), "wraps to the first");
+        keys(&mut app, "N");
+        assert_eq!(cursor(&app), (3, 1), "and back past the start");
+        assert_eq!(app.messages.current(), Some("Match 3/3 for \"osl\""));
+
+        // `?` searches backward from the cursor.
+        keys(&mut app, "gg?rain\n");
+        assert_eq!(cursor(&app), (1, 1));
+    }
+
+    #[test]
+    fn esc_while_typing_puts_the_cursor_back_and_esc_after_clears_the_highlight() {
+        let mut app = app_with_csv(CITIES);
+        keys(&mut app, "jl/lima");
+        assert_eq!(cursor(&app), (2, 0));
+        keys(&mut app, "\x1b");
+        assert_eq!(cursor(&app), (1, 1));
+        assert!(app.table.as_ref().unwrap().search.is_none());
+
+        keys(&mut app, "/warm\n");
+        assert!(app.table.as_ref().unwrap().search.is_some());
+        keys(&mut app, "\x1b");
+        assert!(app.table.as_ref().unwrap().search.is_none(), "Esc turns the highlight off");
+        // ...and `n` still repeats the search.
+        keys(&mut app, "gg");
+        keys(&mut app, "n");
+        assert_eq!(cursor(&app), (2, 1));
+    }
+
+    /// Hits are cell positions, so a transform that moves rows drops them;
+    /// `n` searches the transformed table afresh.
+    #[test]
+    fn a_search_follows_the_table_through_a_sort() {
+        let mut app = app_with_csv(CITIES);
+        keys(&mut app, "/lima\n");
+        assert_eq!(cursor(&app), (2, 0));
+        keys(&mut app, "ll");
+        handle(&mut app, &Command::TableSort); // by `n`, descending next…
+        handle(&mut app, &Command::TableSort); // …now descending: lima is row 1
+        assert!(app.table.as_ref().unwrap().search.is_none());
+        keys(&mut app, "ggn");
+        assert_eq!(cursor(&app), (1, 0));
+    }
+
+    #[test]
+    fn a_search_with_no_match_says_so_and_stays_put() {
+        let mut app = app_with_csv(CITIES);
+        keys(&mut app, "j/zzz\n");
+        assert_eq!(cursor(&app), (1, 0));
+        assert_eq!(app.messages.current(), Some("No matches for \"zzz\""));
+    }
+
+    /// `p` plots the cursor column; `q` comes back to the very same table —
+    /// cursor cell and transforms intact — and the plot leaves the buffer list.
+    #[test]
+    fn p_plots_the_column_and_q_comes_back_to_the_table() {
+        let mut app = app_with_csv(CITIES);
+        app.open_buffers.push(app.table.as_ref().unwrap().id.clone());
+        keys(&mut app, "ll");
+        handle(&mut app, &Command::TableSort);
+        keys(&mut app, "j");
+        keys(&mut app, "p");
+        assert_eq!(app.view(), View::Plot);
+        let plot = &app.plot.as_ref().unwrap().plot;
+        assert_eq!(plot.title(), "histogram of n");
+        assert_eq!(plot.drawn(), 4);
+        assert!(app.open_buffers.iter().any(|b| b.label().contains("plot")));
+
+        // Motions move the plot's cursor, not the table's.
+        keys(&mut app, "l");
+        assert_eq!(app.plot.as_ref().unwrap().cursor, 1);
+        keys(&mut app, "s");
+        assert!(app.plot.as_ref().unwrap().log.y);
+        keys(&mut app, "S");
+        assert!(app.plot.as_ref().unwrap().log.x, "n is positive, so it bins in log steps");
+        keys(&mut app, "S");
+        assert!(!app.plot.as_ref().unwrap().log.x);
+        // Editing is refused with a way out.
+        keys(&mut app, "i");
+        assert!(app.messages.current().is_some_and(|m| m.contains("q back")));
+
+        keys(&mut app, "q");
+        assert_eq!(app.view(), View::Table);
+        assert_eq!(cursor(&app), (1, 2));
+        assert_eq!(app.table.as_ref().unwrap().transforms().len(), 1);
+        assert!(!app.open_buffers.iter().any(|b| b.label().contains("plot")));
+    }
+
+    #[test]
+    fn a_text_column_plots_its_value_counts() {
+        let mut app = app_with_csv(CITIES);
+        keys(&mut app, "p");
+        let plot = &app.plot.as_ref().unwrap().plot;
+        assert_eq!(plot.kind_name(), "counts");
+        // `:bd` backs out of a plot like `q` does.
+        crate::exec::execute(&mut app, &Command::BufferClose);
+        assert_eq!(app.view(), View::Table);
+    }
+
+    /// `g p` asks for the x column; the cursor column is y.
+    #[test]
+    fn g_p_plots_the_cursor_column_against_another() {
+        let mut app = app_with_csv("step,loss\n1,0.9\n2,0.5\n3,0.3\n");
+        keys(&mut app, "l");
+        keys(&mut app, "gp");
+        assert!(matches!(app.mode, crate::mode::Mode::Prompt { .. }));
+        keys(&mut app, "step\n");
+        assert_eq!(app.view(), View::Plot);
+        let plot = &app.plot.as_ref().unwrap().plot;
+        assert_eq!(plot.title(), "loss by step");
+        assert_eq!(plot.kind_name(), "line", "step rises row by row");
+
+        // An unknown column is an error in the grid, not an empty plot.
+        keys(&mut app, "q");
+        keys(&mut app, "gpscatter nope\n");
+        assert_eq!(app.view(), View::Table);
+        assert!(app.messages.current().is_some_and(|m| m.contains("nope")));
+    }
+
+    /// `:scatter`, `:line` and `:histogram` are commands of their own (so the
+    /// palette lists them); bare, the pair kinds ask for x and keep the kind.
+    #[test]
+    fn scatter_line_and_histogram_are_commands_that_ask_when_bare() {
+        let mut app = app_with_csv("step,loss\n1,0.9\n2,0.5\n3,0.3\n");
+        keys(&mut app, "l");
+        crate::exec::execute(&mut app, &Command::parse("scatter").unwrap());
+        assert_eq!(
+            app.mode,
+            crate::mode::Mode::Prompt { kind: crate::mode::PromptKind::PlotAgainst(Some(crate::plot::PairKind::Scatter)) }
+        );
+        keys(&mut app, "step\n");
+        assert_eq!(app.plot.as_ref().unwrap().plot.kind_name(), "scatter", "asked for, though step rises");
+
+        keys(&mut app, "q");
+        crate::exec::execute(&mut app, &Command::parse("line step").unwrap());
+        assert_eq!(app.plot.as_ref().unwrap().plot.title(), "loss by step");
+        assert_eq!(app.plot.as_ref().unwrap().plot.kind_name(), "line");
+
+        keys(&mut app, "q");
+        crate::exec::execute(&mut app, &Command::parse("hist step").unwrap());
+        assert_eq!(app.plot.as_ref().unwrap().plot.title(), "histogram of step");
+    }
+
+    /// Log scales are per axis, and refused where they mean nothing.
+    #[test]
+    fn log_scales_are_per_axis_and_refused_where_meaningless() {
+        let mut app = app_with_csv("x,y,when\n1,-5,2024-01-01\n10,20,2024-01-02\n100,300,2024-01-03\n");
+        crate::exec::execute(&mut app, &Command::parse("scatter x y").unwrap());
+        keys(&mut app, "sS");
+        let s = app.plot.as_ref().unwrap();
+        assert_eq!(s.log, crate::plot::LogAxes { x: true, y: true });
+        assert_eq!(s.plot.log_note(s.log).as_deref(), Some("log x, log y"));
+
+        keys(&mut app, "q");
+        crate::exec::execute(&mut app, &Command::parse("line when x").unwrap());
+        keys(&mut app, "S");
+        assert!(!app.plot.as_ref().unwrap().log.x);
+        assert!(app.messages.current().is_some_and(|m| m.contains("dates")), "{:?}", app.messages.current());
+
+        // Value counts: the categories run down, the counts across.
+        keys(&mut app, "q");
+        crate::exec::execute(&mut app, &Command::parse("plot when").unwrap());
+        keys(&mut app, "q");
+        let mut app = app_with_csv(CITIES);
+        keys(&mut app, "lp");
+        keys(&mut app, "s");
+        assert!(!app.plot.as_ref().unwrap().log.y);
+        assert!(app.messages.current().is_some_and(|m| m.contains("categories") && m.contains('S')));
+        keys(&mut app, "S");
+        assert!(app.plot.as_ref().unwrap().log.x);
+    }
+
+    /// Switching away from a plot stashes it; coming back restores it whole.
+    #[test]
+    fn a_plot_survives_a_buffer_switch() {
+        let mut app = app_with_csv(CITIES);
+        keys(&mut app, "llp");
+        keys(&mut app, "lll");
+        let id = app.plot.as_ref().unwrap().id.clone();
+        crate::exec::execute(&mut app, &Command::SwitchToScratch);
+        assert_eq!(app.view(), View::Text);
+        crate::exec::open_path(&mut app, &id.to_path());
+        assert_eq!(app.view(), View::Plot);
+        assert_eq!(app.plot.as_ref().unwrap().cursor, 3);
+        keys(&mut app, "q");
+        assert_eq!(app.view(), View::Table);
     }
 
     /// `:42` addresses a row — the grid's equivalent of a line number.

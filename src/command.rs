@@ -247,6 +247,10 @@ commands! {
         TableGroupBy => "group-by-column", aliases: ["group", "groupby"], palette: "Group rows by the cursor column and count them";
         TableUndoTransform => "undo-transform", palette: "Drop the last sort/filter/group";
         TableClearTransforms => "clear-transforms", aliases: ["reset-table"], palette: "Drop every sort/filter/group";
+        TablePlotAgainst => "plot-against", aliases: ["against"], palette: "Plot the cursor column against another column";
+        PlotClose => "plot-close", aliases: ["plot-back"], palette: "Leave a plot and go back to its table";
+        PlotLogY => "plot-log-y", aliases: ["log-y"], palette: "Put a plot's y axis on a log scale (again: linear)";
+        PlotLogX => "plot-log-x", aliases: ["log-x"], palette: "Put a plot's x axis on a log scale (again: linear)";
         KernelVariables => "kernel-variables", aliases: ["vars", "variables"], palette: "List the kernel's variables; Enter opens a dataframe as a grid";
         SchemaBrowser => "schema", aliases: ["tables", "schema-browser"], palette: "Browse the tables in every attached database";
         SqlBuffer => "sql", aliases: ["query", "sql-buffer"], palette: "Open the SQL scratch buffer";
@@ -324,6 +328,15 @@ commands! {
         Shell(String) => "shell", palette: "Run a shell command";
         // Render the current notebook / markdown document via Quarto.
         ExportDocument(String) => "export", palette: "Export via Quarto to pdf/html/docx…";
+        // Plot table columns: bare plots the cursor column's distribution,
+        // `:plot col` another one's, `:plot x y` one against another.
+        TablePlot(String) => "plot", palette: "Plot the cursor column (:plot x y plots y against x)";
+        // `:scatter x [y]` (y defaults to the cursor column; bare asks for x).
+        TableScatter(String) => "scatter", palette: "Scatter plot of the cursor column against another";
+        // `:line x [y]`, the same joined in x order.
+        TableLine(String) => "line", palette: "Line plot of the cursor column against another";
+        // `:histogram [col]` (also `:hist`), the cursor column by default.
+        TableHistogram(String) => "histogram", palette: "Histogram (or value counts) of the cursor column";
         // Open a kernel dataframe as a grid (`:view df`).
         ViewVariable(String) => "view", palette: "Open a kernel dataframe as a grid";
         // Attach a local database file read-only (`:attach <path> [as <alias>]`).
@@ -406,6 +419,12 @@ impl Command {
                 let fmt = if fmt.is_empty() { "pdf" } else { fmt };
                 Some(Command::ExportDocument(fmt.to_string()))
             }
+            // Bare, each plots (or asks about) the cursor column — which is
+            // also how the palette runs them.
+            "plot" => Some(Command::TablePlot(arg.unwrap_or("").trim().to_string())),
+            "scatter" => Some(Command::TableScatter(arg.unwrap_or("").trim().to_string())),
+            "line" => Some(Command::TableLine(arg.unwrap_or("").trim().to_string())),
+            "histogram" | "hist" => Some(Command::TableHistogram(arg.unwrap_or("").trim().to_string())),
             // Bare `:attach` lists what is attached; bare `:detach` drops it all.
             "attach" => Some(Command::Attach(arg.unwrap_or("").trim().to_string())),
             // `:view` with no name lists the namespace instead of erroring.
