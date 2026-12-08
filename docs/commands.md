@@ -41,7 +41,7 @@ These commands enter a sub-mode that awaits a second key.
 | `enter-goto-mode` | `g` | Enter Goto mode; press `g` again to go to file start |
 | `enter-match-mode` | `m` | Enter Match mode; `i`/`o` then an object key selects it (see [Text objects](#text-objects-m)) |
 | `match-bracket` | `mm` | Jump to the bracket matching the one at (or enclosing) the cursor |
-| `enter-jump-mode` | `gw` (via Goto mode) | Overlay 2-char labels on visible word starts; type label to jump |
+| `enter-jump-mode` | `gw` (via Goto mode) | Overlay 2-char labels on visible words (long words get extra labels; labels at least 4 chars apart); type label to jump |
 | `find-char-forward` | `f` | Enter Find mode; next char moves cursor to that char forward |
 | `till-char-forward` | `t` | Enter Till mode; next char moves cursor before that char forward |
 | `find-char-backward` | `F` | Enter Find mode backward; next char moves cursor to that char backward |
@@ -57,8 +57,8 @@ These commands enter a sub-mode that awaits a second key.
 | `delete-selection` | `d` | Delete the current selection |
 | `change-selection` | `c` | Delete the current selection and enter Insert mode |
 | `yank-selection` | `y` | Copy the current selection to the clipboard |
-| `paste-after` | `p` | Paste clipboard contents after the cursor |
-| `paste-before` | `P` | Paste clipboard contents before the cursor |
+| `paste-after` | `p` | Paste clipboard contents after the cursor; text ending in a newline goes on the line below |
+| `paste-before` | `P` | Paste clipboard contents before the cursor; text ending in a newline goes on the line above |
 | `undo` | `u` | Undo the last edit; the cursor moves to where the text changed |
 | `redo` | `U` | Redo the last undone edit; the cursor moves to where the text changed |
 | `open-line-below` | `o` | Insert a new line below the current line and enter Insert mode |
@@ -70,7 +70,7 @@ These commands enter a sub-mode that awaits a second key.
 |---------|-------------|-------------|
 | `enter-insert` | `i` | Enter Insert mode at the cursor position |
 | `enter-insert-after` | `a` | Enter Insert mode after the cursor (on an empty line, on that line) |
-| `enter-insert-at-line-start` | `I` | Move to line start and enter Insert mode |
+| `enter-insert-at-line-start` | `I` | Move to the line's first non-blank char and enter Insert mode |
 | `enter-insert-at-line-end` | `A` | Move to line end and enter Insert mode |
 | `enter-normal` | `Esc` | Return to Normal mode; collapses selection to point |
 | `enter-select` | `v` | Enter Select (visual) mode |

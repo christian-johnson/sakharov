@@ -239,6 +239,7 @@ fn render_lines(frame: &mut Frame, app: &App, area: Rect) {
 
     let spans = &app.highlight_spans;
     let search_on = !app.search.matches.is_empty();
+    let jumping = matches!(app.mode, crate::mode::Mode::Jump { .. });
 
     let sel_start = app.selection.start();
     let sel_end = app.selection.end();
@@ -399,8 +400,8 @@ fn render_lines(frame: &mut Frame, app: &App, area: Rect) {
                 break;
             }
 
-            // Determine base style from highlights
-            let base_style = highlight::style_at(spans, char_idx);
+            // Jump mode drops syntax colour so the labels stand out.
+            let base_style = if jumping { Style::default() } else { highlight::style_at(spans, char_idx) };
 
             let style = if char_idx == cursor_pos {
                 theme::cursor_style(&app.mode)
@@ -450,7 +451,7 @@ fn render_lines(frame: &mut Frame, app: &App, area: Rect) {
                 let style = if i < 4 { arrow_style } else { count_style };
                 cells.push((c, style));
             }
-        } else if matches!(app.mode, crate::mode::Mode::Jump { .. }) {
+        } else if jumping {
             // Jump label overlay, on every wrapped row of a (non-fold) line:
             // each row paints the labels whose char it drew.
             for_each_jump_label_char(

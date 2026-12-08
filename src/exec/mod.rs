@@ -405,7 +405,7 @@ pub fn execute(app: &mut App, cmd: &Command) {
             return;
         }
         Command::EnterInsertAtLineStart => {
-            app.selection = motion::move_line_start(&app.buffer.rope, app.selection, false);
+            app.selection = motion::move_line_first_non_ws(&app.buffer.rope, app.selection, false);
             app.mode = Mode::Insert;
             return;
         }
@@ -2002,6 +2002,45 @@ mod tests {
         // Uncommenting restores the original exactly.
         execute(&mut app, &Command::CommentRegion);
         assert_eq!(app.buffer.rope.to_string(), src, "comment/uncomment round-trips");
+    }
+
+    /// `xd`, move, `p` moves the whole line below the cursor's line, without
+    /// splitting the target line or dragging the next one onto it.
+    #[test]
+    fn cut_line_pastes_as_a_whole_line() {
+        let mut app = app_with_source("a = 1\nif x:\n    b = 2\nc = 3\n", "t.py");
+        app.selection = Selection::point(app.buffer.rope.line_to_char(2) + 6);
+
+        press(&mut app, "xdggllp");
+
+        assert_eq!(app.buffer.rope.to_string(), "a = 1\n    b = 2\nif x:\nc = 3\n");
+        assert_eq!(app.selection.head, app.buffer.rope.line_to_char(1) + 4, "cursor on the pasted text");
+
+        press(&mut app, "Gp");
+        assert_eq!(app.buffer.rope.to_string(), "a = 1\n    b = 2\nif x:\nc = 3\n    b = 2\n");
+    }
+
+    /// `p` on a last line with no trailing newline still pastes below it.
+    #[test]
+    fn cut_line_pastes_below_an_unterminated_last_line() {
+        let mut app = app_with_source("one\ntwo", "t.txt");
+
+        press(&mut app, "xdp");
+
+        assert_eq!(app.buffer.rope.to_string(), "two\none");
+        assert_eq!(app.selection.head, 4);
+    }
+
+    /// `I` on an indented line inserts before the code, not the indentation.
+    #[test]
+    fn insert_at_line_start_skips_indentation() {
+        let mut app = app_with_source("def f():\n    return 1\n", "t.py");
+        app.selection = Selection::point(app.buffer.rope.line_to_char(1) + 10);
+
+        press(&mut app, "I");
+
+        assert_eq!(app.mode, Mode::Insert);
+        assert_eq!(app.selection.head, app.buffer.rope.line_to_char(1) + 4);
     }
 
     /// A bracketed paste is inserted verbatim — no auto-indent on the embedded

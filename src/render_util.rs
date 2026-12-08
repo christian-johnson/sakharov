@@ -304,16 +304,8 @@ pub fn diagnostic_at(diagnostics: &[Diagnostic], line: usize, col: usize) -> Opt
 /// "Confirmed" chars are the prefix the user has already typed.
 pub fn jump_label_styles() -> (Style, Style) {
     let th = crate::theme::active();
-    let pending_bg = th.modes.jump;
-    let confirmed_bg = th.success;
-    let pending = Style::default()
-        .fg(crate::theme::contrast_fg(pending_bg))
-        .bg(pending_bg)
-        .add_modifier(Modifier::BOLD);
-    let confirmed = Style::default()
-        .fg(crate::theme::contrast_fg(confirmed_bg))
-        .bg(confirmed_bg)
-        .add_modifier(Modifier::BOLD);
+    let pending = Style::default().fg(th.error).add_modifier(Modifier::BOLD);
+    let confirmed = Style::default().fg(th.dim);
     (pending, confirmed)
 }
 
