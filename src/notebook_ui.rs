@@ -1386,7 +1386,10 @@ fn render_source_line(frame: &mut Frame, area: Rect, row: SourceRow<'_>, ctx: &S
             break;
         }
         let char_idx = line_start_char + char_off;
-        let base_style = if ctx.use_highlight {
+        let base_style = if !ctx.jump_labels.is_empty() {
+            // Jump mode drops syntax colour so the labels stand out.
+            Style::default()
+        } else if ctx.use_highlight {
             highlight::style_at(ctx.highlight_spans, char_idx)
         } else {
             // Plain (raw) cell text: slightly de-emphasized.

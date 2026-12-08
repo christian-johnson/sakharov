@@ -23,31 +23,63 @@ pub(super) fn yank_selection(app: &mut App) {
     app.messages.show(format!("Yanked {} chars", end - start));
 }
 
+/// Paste after the cursor. Text ending in a newline (a cut line, or a cut
+/// that ran to the end of its line) goes on the line below instead.
 pub(super) fn paste_after(app: &mut App) {
-    let text = crate::clipboard::read().unwrap_or_else(|| app.clipboard.clone());
-    if text.is_empty() {
-        return;
-    }
-    app.clipboard = text.clone();
-    let pos = app.selection.head;
-    let len = app.buffer.rope.len_chars();
-    let insert_pos = if len > 0 { (pos + 1).min(len) } else { 0 };
-    app.buffer.begin_edit_session();
-    super::edit::insert(app, insert_pos, &text);
-    app.selection = Selection::point(insert_pos);
-    super::update_scroll(app);
+    let Some(text) = take_paste_text(app) else { return };
+    let rope = &app.buffer.rope;
+    let len = rope.len_chars();
+    let linewise = text.ends_with('\n') && len > 0;
+    let (pos, text, cursor) = if linewise {
+        let next_line = rope.char_to_line(app.selection.head.min(len)) + 1;
+        if next_line < rope.len_lines() {
+            let pos = rope.line_to_char(next_line);
+            (pos, text, pos)
+        } else {
+            // Last line has no newline of its own: lend it ours.
+            (len, format!("\n{}", &text[..text.len() - 1]), len + 1)
+        }
+    } else {
+        let pos = if len > 0 { (app.selection.head + 1).min(len) } else { 0 };
+        (pos, text, pos)
+    };
+    paste_at(app, pos, &text, cursor, linewise);
 }
 
+/// Paste before the cursor. Text ending in a newline goes on its own line
+/// above the cursor's line.
 pub(super) fn paste_before(app: &mut App) {
+    let Some(text) = take_paste_text(app) else { return };
+    let rope = &app.buffer.rope;
+    let linewise = text.ends_with('\n') && rope.len_chars() > 0;
+    let pos = if linewise {
+        rope.line_to_char(rope.char_to_line(app.selection.head.min(rope.len_chars())))
+    } else {
+        app.selection.head
+    };
+    paste_at(app, pos, &text, pos, linewise);
+}
+
+/// The text to paste (system clipboard first), or `None` when there is none.
+fn take_paste_text(app: &mut App) -> Option<String> {
     let text = crate::clipboard::read().unwrap_or_else(|| app.clipboard.clone());
     if text.is_empty() {
-        return;
+        return None;
     }
     app.clipboard = text.clone();
-    let pos = app.selection.head;
+    Some(text)
+}
+
+/// Insert `text` at `pos` and put the cursor at `cursor`, moved on to the
+/// first non-blank when a whole line was pasted.
+fn paste_at(app: &mut App, pos: usize, text: &str, cursor: usize, linewise: bool) {
     app.buffer.begin_edit_session();
-    super::edit::insert(app, pos, &text);
-    app.selection = Selection::point(pos);
+    super::edit::insert(app, pos, text);
+    app.selection = if linewise {
+        crate::motion::move_line_first_non_ws(&app.buffer.rope, Selection::point(cursor), false)
+    } else {
+        Selection::point(cursor)
+    };
     super::update_scroll(app);
 }
 
