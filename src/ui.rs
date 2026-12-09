@@ -1,7 +1,7 @@
 use ratatui::{
     buffer::Buffer as RatBuffer,
     layout::Rect,
-    style::{Color, Style},
+    style::{Color, Modifier, Style},
     widgets::Widget,
     Frame,
 };
@@ -223,6 +223,18 @@ pub(crate) fn visible_char_ranges(app: &App) -> Vec<std::ops::Range<usize>> {
         .collect()
 }
 
+/// Gutter mark (right-edge glyph and colour) for a line's worst diagnostic:
+/// errors, then warnings; info and hints don't mark the gutter.
+fn line_diag_mark(line_diags: &[(usize, usize, DiagnosticSeverity)], th: &theme::Theme) -> Option<(char, Color)> {
+    if line_diags.iter().any(|(_, _, s)| *s == DiagnosticSeverity::Error) {
+        Some(('●', th.error))
+    } else if line_diags.iter().any(|(_, _, s)| *s == DiagnosticSeverity::Warning) {
+        Some(('◆', th.warning))
+    } else {
+        None
+    }
+}
+
 fn render_lines(frame: &mut Frame, app: &App, area: Rect) {
     let th = theme::active();
     let LineLayout { git_col, line_num_width, gutter_width, right_gutter, text_width } =
@@ -291,9 +303,12 @@ fn render_lines(frame: &mut Frame, app: &App, area: Rect) {
                 gx += 1;
             }
 
-            // Line number column (5 chars).
+            // Line number column (5 chars), tinted by the line's worst diagnostic.
             if line_num_width > 0 && line_idx < total_lines {
-                let num_style = Style::default().fg(th.line_numbers);
+                let num_style = match diag_by_line.get(&line_idx).and_then(|d| line_diag_mark(d, &th)) {
+                    Some((_, color)) if !is_continuation => Style::default().fg(color).add_modifier(Modifier::BOLD),
+                    _ => Style::default().fg(th.line_numbers),
+                };
                 if is_continuation {
                     // Wrap continuation: blank line number area.
                     for _ in 0..line_num_width {
@@ -475,19 +490,13 @@ fn render_lines(frame: &mut Frame, app: &App, area: Rect) {
         if right_gutter > 0 && line_idx < total_lines && fold_end_opt.is_none() && !is_continuation {
             let rx = area.right() - 1;
             let buf = frame.buffer_mut();
-            if let Some(line_diags) = diag_by_line.get(&line_idx) {
-                let has_error = line_diags.iter().any(|(_, _, s)| *s == DiagnosticSeverity::Error);
-                let has_warn  = line_diags.iter().any(|(_, _, s)| *s == DiagnosticSeverity::Warning);
-                let (ch, color) = if has_error {
-                    ('●', th.error)
-                } else if has_warn {
-                    ('◆', th.warning)
-                } else {
-                    (' ', Color::Reset)
-                };
-                buf[(rx, y)].set_char(ch).set_style(Style::default().fg(color));
-            } else {
-                buf[(rx, y)].set_char(' ').set_style(Style::default());
+            match diag_by_line.get(&line_idx).and_then(|d| line_diag_mark(d, &th)) {
+                Some((ch, color)) => {
+                    buf[(rx, y)].set_char(ch).set_style(Style::default().fg(color));
+                }
+                None => {
+                    buf[(rx, y)].set_char(' ').set_style(Style::default());
+                }
             }
         }
     }
@@ -1026,5 +1035,27 @@ mod tests {
         assert_eq!(at(5, 0), label_of(5), "bbbb, first row");
         assert_eq!(at(3, 1), label_of(15), "dddd, second row");
         assert_eq!(at(1, 2), label_of(25), "ffff, third row");
+    }
+
+    /// Line numbers take the colour of their line's worst diagnostic, so the
+    /// severity shows even where the terminal drops underline colours.
+    #[test]
+    fn line_numbers_are_coloured_by_their_lines_worst_diagnostic() {
+        let mut app = App::new(None, crate::config::Config::load());
+        app.config.editor.git_gutter = false;
+        app.buffer.rope = ropey::Rope::from_str("bad
+meh
+fine
+");
+        app.diag_by_line.insert(0, vec![(0, 1, DiagnosticSeverity::Warning), (1, 2, DiagnosticSeverity::Error)]);
+        app.diag_by_line.insert(1, vec![(0, 3, DiagnosticSeverity::Warning)]);
+        let th = theme::active();
+
+        let terminal = draw(&app, 30, 6);
+        let buf = terminal.backend().buffer();
+
+        assert_eq!(buf[(3, 0)].style().fg, Some(th.error));
+        assert_eq!(buf[(3, 1)].style().fg, Some(th.warning));
+        assert_eq!(buf[(3, 2)].style().fg, Some(th.line_numbers));
     }
 }
