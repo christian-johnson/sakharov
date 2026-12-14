@@ -41,7 +41,7 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use duckdb::{Config, Connection};
 
-use crate::table::{search::Hits, Column, ColumnScan, ColumnType, TableSource};
+use crate::table::{search::{Hits, Scan}, Column, ColumnScan, ColumnType, TableSource};
 
 /// Rows fetched per round trip.  A window rather than a page: scrolling one row
 /// past the edge should not cost a query, so the window is a good deal larger
@@ -301,17 +301,24 @@ impl DuckDbSource {
     /// them, which is the order `LIMIT … OFFSET` windows them in — so a hit's
     /// row is the row the grid shows it on.  (Pinned by
     /// `pushed_down_search_agrees_with_reading_the_rows`.)
-    fn find_cells_sql(&self, needle: &str, limit: usize) -> Result<Hits> {
+    fn find_cells_sql(&self, needle: &str, scan: Scan, limit: usize) -> Result<Hits> {
         let n = self.columns.len();
         let test = |i: usize| format!("strpos(lower(CAST(\"c{i}\" AS VARCHAR)), $1) > 0");
         let flags: Vec<String> = (0..n).map(|i| format!("coalesce({}, false)", test(i))).collect();
         let any: Vec<String> = (0..n).map(test).collect();
+        // Nearest the scan's starting row first, as `find_local` meets them.
+        let (bound, order) = match scan {
+            Scan::From(row) => (format!("\"__rn\" >= {row}"), "ASC"),
+            Scan::Through(Some(row)) => (format!("\"__rn\" <= {row}"), "DESC"),
+            Scan::Through(None) => ("true".to_string(), "DESC"),
+        };
+        let backward = order == "DESC";
         // One row past the limit's worth of rows is enough to know whether the
         // cell list was cut short: every returned row holds at least one hit.
         let sql = format!(
             "SELECT \"__rn\", {flags} FROM ( \
                 SELECT row_number() OVER () - 1 AS \"__rn\", * FROM {src} \
-             ) WHERE {any} ORDER BY \"__rn\" LIMIT {rows}",
+             ) WHERE {bound} AND ({any}) ORDER BY \"__rn\" {order} LIMIT {rows}",
             flags = flags.join(", "),
             src = self.positional(),
             any = any.join(" OR "),
@@ -319,20 +326,22 @@ impl DuckDbSource {
         );
         let mut stmt = self.conn.prepare(&sql).context("preparing the search")?;
         let mut rows = stmt.query([needle]).context("running the search")?;
-        let mut hits = Hits::default();
-        while let Some(row) = rows.next().context("reading a search hit")? {
+        let mut cells = Vec::new();
+        let mut truncated = false;
+        'rows: while let Some(row) = rows.next().context("reading a search hit")? {
             let rn: i64 = row.get(0)?;
-            for col in 0..n {
+            for i in 0..n {
+                let col = if backward { n - 1 - i } else { i };
                 if row.get::<usize, bool>(col + 1).unwrap_or(false) {
-                    if hits.cells.len() == limit {
-                        hits.truncated = true;
-                        return Ok(hits);
+                    if cells.len() == limit {
+                        truncated = true;
+                        break 'rows;
                     }
-                    hits.cells.push((rn.max(0) as usize, col));
+                    cells.push((rn.max(0) as usize, col));
                 }
             }
         }
-        Ok(hits)
+        Ok(Hits::new(cells, scan, truncated))
     }
 
     /// See [`TableSource::scan_columns`].  Past `limit` rows, a reservoir
@@ -436,8 +445,8 @@ impl TableSource for DuckDbSource {
 
     /// Search pushed down: the engine tests every row, and reports the matching
     /// cells by row *position* — the same position `fetch` windows by.
-    fn find_cells(&self, needle: &str, limit: usize) -> Option<Result<Hits, String>> {
-        Some(self.find_cells_sql(needle, limit).map_err(|e| format!("Search failed: {e:#}")))
+    fn find_cells(&self, needle: &str, scan: Scan, limit: usize) -> Option<Result<Hits, String>> {
+        Some(self.find_cells_sql(needle, scan, limit).map_err(|e| format!("Search failed: {e:#}")))
     }
 
     fn scan_columns(&self, cols: &[usize], limit: usize) -> Option<Result<ColumnScan, String>> {
@@ -911,7 +920,7 @@ mod tests {
         }
         let mut src = DuckDbSource::open_file(&path).expect("open the parquet");
         let pushed = src
-            .find_cells(&crate::table::search::needle("needle"), usize::MAX)
+            .find_cells(&crate::table::search::needle("needle"), Scan::From(0), usize::MAX)
             .expect("a duckdb source searches itself")
             .expect("the search runs");
         assert!(!pushed.truncated);
@@ -929,9 +938,22 @@ mod tests {
         assert_eq!(pushed.cells, local);
 
         // The limit cuts the list and says so.
-        let capped = src.find_cells("needle", 10).unwrap().unwrap();
+        let capped = src.find_cells("needle", Scan::From(0), 10).unwrap().unwrap();
         assert_eq!(capped.cells, local[..10]);
         assert!(capped.truncated);
+
+        // From a row down, and up to a row: the hits nearest that row, which
+        // is what `n`/`N` search for once they leave a search cut short.
+        let mid = 150_000;
+        let from = src.find_cells("needle", Scan::From(mid), 10).unwrap().unwrap();
+        let below: Vec<_> = local.iter().copied().filter(|&(r, _)| r >= mid).take(10).collect();
+        assert_eq!(from.cells, below);
+        let through = src.find_cells("needle", Scan::Through(Some(mid)), 10).unwrap().unwrap();
+        let above: Vec<_> = local.iter().copied().filter(|&(r, _)| r <= mid).collect();
+        assert_eq!(through.cells, above[above.len() - 10..]);
+        assert!(through.truncated);
+        let last = src.find_cells("needle", Scan::Through(None), 3).unwrap().unwrap();
+        assert_eq!(last.cells, local[local.len() - 3..]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -939,10 +961,10 @@ mod tests {
     #[test]
     fn search_reaches_duplicate_column_names_and_numbers() {
         let src = DuckDbSource::query(mem(), "SELECT 1 AS a, 'x' AS a, 42.5 AS n", "q").unwrap();
-        let hits = src.find_cells("x", 100).unwrap().unwrap();
+        let hits = src.find_cells("x", Scan::From(0), 100).unwrap().unwrap();
         assert_eq!(hits.cells, vec![(0, 1)]);
         // A number matches as the text the grid draws for it.
-        let hits = src.find_cells("42.5", 100).unwrap().unwrap();
+        let hits = src.find_cells("42.5", Scan::From(0), 100).unwrap().unwrap();
         assert_eq!(hits.cells, vec![(0, 2)]);
     }
 

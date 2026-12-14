@@ -123,13 +123,18 @@ pub trait TableSource {
         false
     }
 
-    /// Search every row for cells containing `needle` (already lowercased —
-    /// see [`search::needle`]), or `None` to have the caller read the source
-    /// ([`search::find_local`]).
+    /// Search the rows `scan` names for cells containing `needle` (already
+    /// lowercased — see [`search::needle`]), in `scan`'s order, or `None` to
+    /// have the caller read the source ([`search::find_local`]).
     ///
     /// The same contract as [`derive`](TableSource::derive): a windowed source
     /// must answer here, because reading it would search only the screenful.
-    fn find_cells(&self, _needle: &str, _limit: usize) -> Option<Result<search::Hits, String>> {
+    fn find_cells(
+        &self,
+        _needle: &str,
+        _scan: search::Scan,
+        _limit: usize,
+    ) -> Option<Result<search::Hits, String>> {
         None
     }
 

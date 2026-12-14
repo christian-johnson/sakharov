@@ -69,7 +69,7 @@ pub fn render(frame: &mut Frame, area: Rect, session: &Session, cfg: &TableConfi
         if y >= area.y + area.height {
             break;
         }
-        let hits = session.search.as_ref().map(|s| &s.hits);
+        let hits = session.search.as_ref().filter(|s| !s.hidden).map(|s| &s.hits);
         let line = data_line(&geom, source, state, cfg, hits, row, area.width);
         frame.render_widget(
             Paragraph::new(line),

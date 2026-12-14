@@ -85,8 +85,10 @@ pub fn search_cancel(app: &mut App) {
 pub(super) fn clear_highlight(app: &mut App) {
     app.search.matches.clear();
     app.search.searched = None;
-    if let Some(session) = app.table.as_mut() {
-        session.search = None;
+    // Kept, not dropped: for a DuckDB source the hits are a full scan, and the
+    // next `n` wants the same ones.
+    if let Some(search) = app.table.as_mut().and_then(|s| s.search.as_mut()) {
+        search.hidden = true;
     }
 }
 
@@ -173,13 +175,16 @@ pub fn search_jump(app: &mut App, reverse: bool) {
 mod grid {
     use super::App;
     use crate::exec::table::{update_scroll, GridSearch};
-    use crate::table::search::{self as ts, MAX_HITS};
+    use crate::table::search::{self as ts, Scan, Step, END};
 
     pub(super) fn begin(app: &mut App) {
         let Some(session) = app.table.as_mut() else { return };
         session.search_origin = Some((session.state.cursor_row, session.state.cursor_col));
         // The highlight follows what is being typed, starting from nothing.
-        session.search = None;
+        // Hidden rather than dropped: typing the same query again reuses it.
+        if let Some(search) = session.search.as_mut() {
+            search.hidden = true;
+        }
         if session.source().is_windowed() {
             app.messages.show("Enter searches every row");
         }
@@ -194,27 +199,68 @@ mod grid {
             session.search = None;
             return Ok(());
         }
-        if session.search.as_ref().is_some_and(|s| s.needle == needle) {
+        if let Some(search) = session.search.as_mut().filter(|s| s.needle == needle) {
+            search.hidden = false;
             return Ok(());
         }
-        let hits = ts::find(session.source(), &needle, MAX_HITS)?;
-        session.search = Some(GridSearch { needle, hits });
+        let hits = ts::find(session.source(), &needle, Scan::From(0), session.search_limit)?;
+        session.search = Some(GridSearch { needle, hits, hidden: false });
         Ok(())
+    }
+
+    /// The hit to land on from `at`.  When it lies outside what the current
+    /// hits cover — a search cut short at its limit — this searches again
+    /// from `at` and keeps that search instead.
+    fn seek(app: &mut App, at: (usize, usize), forward: bool, inclusive: bool) -> Result<Option<usize>, String> {
+        let Some(session) = app.table.as_mut() else { return Ok(None) };
+        let (mut at, mut inclusive, mut wrapped) = (at, inclusive, false);
+        // A new search always covers the cell it starts from, so this settles
+        // in a few rounds; the bound only matters for a single row holding
+        // more than `MAX_HITS` matches.
+        for _ in 0..6 {
+            let Some(search) = session.search.as_ref() else { return Ok(None) };
+            match search.hits.step(at, forward, inclusive) {
+                Step::Hit(idx) => return Ok(Some(idx)),
+                Step::Wrap if wrapped => return Ok(None),
+                Step::Wrap => {
+                    wrapped = true;
+                    at = if forward { (0, 0) } else { END };
+                    inclusive = true;
+                }
+                Step::Unknown => {
+                    let scan = if forward {
+                        Scan::From(at.0)
+                    } else {
+                        Scan::Through((at != END).then_some(at.0))
+                    };
+                    let needle = search.needle.clone();
+                    let hits = ts::find(session.source(), &needle, scan, session.search_limit)?;
+                    if let Some(search) = session.search.as_mut() {
+                        search.hits = hits;
+                    }
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// Put the cursor on the hit nearest `from`, or on `from` itself when there
     /// is none.  Returns the hit's index.
     fn land(app: &mut App, from: (usize, usize), forward: bool, inclusive: bool) -> Option<usize> {
+        let found = match seek(app, from, forward, inclusive) {
+            Ok(found) => found,
+            Err(why) => {
+                app.messages.show(why);
+                None
+            }
+        };
         let session = app.table.as_mut()?;
-        let found = session.search.as_ref().and_then(|s| {
-            let idx = s.hits.nearest(from, forward, inclusive)?;
-            Some((idx, s.hits.cells[idx]))
-        });
-        let (row, col) = found.map_or(from, |(_, cell)| cell);
+        let cell = found.and_then(|idx| session.search.as_ref().map(|s| s.hits.cells[idx]));
+        let (row, col) = cell.unwrap_or(from);
         session.state.cursor_row = row;
         session.state.cursor_col = col;
         update_scroll(app);
-        found.map(|(idx, _)| idx)
+        found
     }
 
     fn origin(app: &App) -> (usize, usize) {
@@ -262,7 +308,9 @@ mod grid {
         }
         if let Some(session) = app.table.as_mut() {
             session.search_origin = None;
-            session.search = None;
+            if let Some(search) = session.search.as_mut() {
+                search.hidden = true;
+            }
             session.state.cursor_row = from.0;
             session.state.cursor_col = from.1;
         }
@@ -287,10 +335,12 @@ mod grid {
 
     fn report(app: &mut App, idx: Option<usize>) {
         let query = app.search.query.clone();
-        let count = app.table.as_ref().and_then(|s| s.search.as_ref()).map(|s| s.hits.count_label());
-        app.messages.show(match (idx, count) {
-            (Some(i), Some(n)) => format!("Match {}/{n} for \"{query}\"", i + 1),
-            _ => format!("No matches for \"{query}\""),
+        let ordinal = idx.and_then(|i| {
+            app.table.as_ref().and_then(|s| s.search.as_ref()).map(|s| s.hits.ordinal(i))
+        });
+        app.messages.show(match ordinal {
+            Some(at) => format!("Match {at} for \"{query}\""),
+            None => format!("No matches for \"{query}\""),
         });
     }
 }

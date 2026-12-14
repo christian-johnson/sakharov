@@ -496,8 +496,11 @@ passed; a sort or filter clears the highlight, and `n` searches the new order.
 A table held in memory (a CSV read by the built-in parser) is searched as you
 type. A DuckDB-backed one — parquet, `engine = "duckdb"`, a query result — is
 searched by DuckDB over every row when you press `Enter`, never just the rows
-on screen. A search stops recording after a million matching cells and says so
-(`Match 1/1000000+`).
+on screen. A search records at most a million matching cells and says so
+(`Match 1/1000000+`); `n`/`N` past those search again from the cursor, so
+every match stays reachable (numbered `?/…` once the search no longer starts
+at the top). `Esc` only hides the highlight — `n` reuses the matches already
+found rather than searching again.
 
 ### Plots
 

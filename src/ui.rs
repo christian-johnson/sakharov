@@ -849,7 +849,7 @@ pub fn render_command(frame: &mut Frame, app: &App, area: Rect) {
                 let status = match &session.search {
                     _ if session.source().is_windowed() => "Enter searches every row".to_string(),
                     Some(s) => match s.hits.cells.binary_search(&at) {
-                        Ok(i) => format!("{}/{}", i + 1, s.hits.count_label()),
+                        Ok(i) => s.hits.ordinal(i),
                         Err(_) => "no matches".to_string(),
                     },
                     None => "no matches".to_string(),

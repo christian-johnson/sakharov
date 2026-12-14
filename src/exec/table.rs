@@ -72,6 +72,9 @@ pub struct Session {
     /// While a query is being typed: the cell the search started from, which
     /// `Esc` puts the cursor back on.
     pub(super) search_origin: Option<(usize, usize)>,
+    /// Most cells one search records ([`table::search::MAX_HITS`]); a field so
+    /// tests can reach the limit without a million-cell table.
+    pub(super) search_limit: usize,
 }
 
 /// The matches of one query over one session's data.
@@ -79,6 +82,9 @@ pub struct GridSearch {
     /// The query as matched ([`table::search::needle`]).
     pub needle: String,
     pub hits: table::search::Hits,
+    /// `Esc` turned the highlight off.  The hits are kept — for a DuckDB
+    /// source they cost a full scan — and the next `n`/`N` shows them again.
+    pub hidden: bool,
 }
 
 impl Session {
@@ -96,6 +102,7 @@ impl Session {
             summaries_rows: 0,
             search: None,
             search_origin: None,
+            search_limit: table::search::MAX_HITS,
         }
     }
 
@@ -2300,21 +2307,61 @@ mod tests {
 
     #[test]
     fn esc_while_typing_puts_the_cursor_back_and_esc_after_clears_the_highlight() {
+        fn shown(app: &App) -> bool {
+            app.table.as_ref().unwrap().search.as_ref().is_some_and(|s| !s.hidden)
+        }
         let mut app = app_with_csv(CITIES);
         keys(&mut app, "jl/lima");
         assert_eq!(cursor(&app), (2, 0));
         keys(&mut app, "\x1b");
         assert_eq!(cursor(&app), (1, 1));
-        assert!(app.table.as_ref().unwrap().search.is_none());
+        assert!(!shown(&app));
 
         keys(&mut app, "/warm\n");
-        assert!(app.table.as_ref().unwrap().search.is_some());
+        assert!(shown(&app));
         keys(&mut app, "\x1b");
-        assert!(app.table.as_ref().unwrap().search.is_none(), "Esc turns the highlight off");
-        // ...and `n` still repeats the search.
+        assert!(!shown(&app), "Esc turns the highlight off");
+        // ...and `n` still repeats the search, from the hits already found:
+        // for a DuckDB source finding them again is a full scan.
+        let search = app.table.as_mut().unwrap().search.as_mut().unwrap();
+        search.hits = crate::table::search::Hits::new(
+            vec![(0, 2)],
+            crate::table::search::Scan::From(0),
+            false,
+        );
         keys(&mut app, "gg");
         keys(&mut app, "n");
-        assert_eq!(cursor(&app), (2, 1));
+        assert_eq!(cursor(&app), (0, 2), "the kept hits, not a new search");
+        assert!(shown(&app));
+    }
+
+    /// Past the most cells one search records, `n`/`N` search again from the
+    /// cursor rather than wrapping inside the first batch, so every match
+    /// stays reachable.
+    #[test]
+    fn n_and_shift_n_reach_matches_past_the_search_limit() {
+        let mut app = app_with_csv("a,b\nx,x\nx,x\nx,x\nx,x\nx,x\n");
+        app.table.as_mut().unwrap().search_limit = 3;
+        keys(&mut app, "/x\n");
+        assert_eq!(app.messages.current(), Some("Match 1/3+ for \"x\""));
+
+        keys(&mut app, "G");
+        assert_eq!(cursor(&app), (4, 0));
+        keys(&mut app, "n");
+        assert_eq!(cursor(&app), (4, 1), "the next match, not a wrap to the top");
+        keys(&mut app, "NN");
+        assert_eq!(cursor(&app), (3, 1), "the nearest match above, past the batch");
+        assert_eq!(app.messages.current(), Some("Match ?/3+ for \"x\""));
+
+        // Backward from the top wraps to the last match in the table.
+        keys(&mut app, "ggh");
+        assert_eq!(cursor(&app), (0, 0));
+        keys(&mut app, "N");
+        assert_eq!(cursor(&app), (4, 1));
+        // Forward from the bottom wraps to the first.
+        keys(&mut app, "n");
+        assert_eq!(cursor(&app), (0, 0));
+        assert_eq!(app.messages.current(), Some("Match 1/3+ for \"x\""));
     }
 
     /// Hits are cell positions, so a transform that moves rows drops them;
