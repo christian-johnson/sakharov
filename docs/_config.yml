@@ -1,0 +1,28 @@
+# GitHub Pages site (Settings -> Pages -> Deploy from branch: main, /docs).
+title: sakharov
+description: A text editor for data science
+markdown: kramdown
+kramdown:
+  input: GFM
+  hard_wrap: false
+
+plugins:
+  - jekyll-optional-front-matter
+  - jekyll-relative-links
+  - jekyll-titles-from-headings
+
+defaults:
+  - scope: { path: "" }
+    values: { layout: default }
+
+docs_nav:
+  - { title: Getting started, url: /guide.html }
+  - { title: Command reference, url: /commands.html }
+  - { title: Themes, url: /themes.html }
+
+# Kept in the repo but not published.
+exclude:
+  - data-layer-plan.md
+  - merge-conflict-plan.md
+  - version-control-plan.md
+  - assets/video/README.md

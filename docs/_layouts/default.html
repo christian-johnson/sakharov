@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page.title | strip_html }} · sakharov</title>
+  <link rel="stylesheet" href="{{ '/assets/style.css' | relative_url }}">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="wordmark" href="{{ '/' | relative_url }}">sakharov</a>
+    <nav class="site-nav">
+      <a class="active" href="{{ '/guide.html' | relative_url }}">Docs</a>
+      <a href="https://github.com/christian-johnson/sakharov">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap docs">
+  <nav class="docs-nav">
+    <h4>Documentation</h4>
+    <ul>
+      {%- for item in site.docs_nav %}
+      <li><a {% if page.url == item.url %}class="active" {% endif %}href="{{ item.url | relative_url }}">{{ item.title }}</a></li>
+      {%- endfor %}
+    </ul>
+    {%- comment %} Built from the rendered h2 ids, so it needs no plugin and no front matter. {% endcomment %}
+    {%- assign sections = content | split: '<h2 id="' %}
+    {%- if sections.size > 2 %}
+    <h4>On this page</h4>
+    <ul class="toc">
+      {%- for section in sections offset: 1 %}
+      {%- assign id = section | split: '"' | first %}
+      {%- assign heading = section | split: '</h2>' | first | remove_first: id | remove_first: '">' | strip_html %}
+      <li><a href="#{{ id }}">{{ heading }}</a></li>
+      {%- endfor %}
+    </ul>
+    {%- endif %}
+  </nav>
+
+  <article class="prose">
+    {{ content }}
+  </article>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <span>sakharov &middot; MIT license</span>
+    <a href="https://github.com/christian-johnson/sakharov/tree/main/docs">Edit these docs on GitHub</a>
+  </div>
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>sakharov: a text editor for data science</title>
+  <meta name="description" content="A terminal text editor with modal editing, Jupyter notebooks, and tables you can sort, filter, plot and query with SQL.">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="wordmark" href="./">sakharov</a>
+    <nav class="site-nav">
+      <a href="guide.html">Docs</a>
+      <a href="https://github.com/christian-johnson/sakharov">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+
+<section class="hero band-dark">
+  <div class="wrap">
+    <h1>sakharov</h1>
+    <p class="tagline">A text editor for data science</p>
+    <p class="lede">
+      A fast, keyboard-driven editor for the terminal. Write code, run Jupyter
+      notebooks and explore datasets in one place, without leaving your shell.
+    </p>
+
+    <div class="install">
+      <pre><code>cargo install --git https://github.com/christian-johnson/sakharov</code></pre>
+      <p>Needs a Rust toolchain. This installs the <code>sv</code> command. See the <a href="guide.html#install">install guide</a> for other options.</p>
+    </div>
+
+    <div class="buttons">
+      <a class="button primary" href="guide.html">Get started</a>
+      <a class="button" href="https://github.com/christian-johnson/sakharov">View on GitHub</a>
+    </div>
+
+    <figure class="shot player" data-clip="overview">
+      <video controls muted playsinline preload="metadata"></video>
+      <div class="shot-placeholder" hidden></div>
+    </figure>
+  </div>
+</section>
+
+<section class="section band-light" id="faq">
+  <div class="wrap">
+    <h2 class="section-title">FAQ</h2>
+    <dl class="faq">
+      <dt>What is sakharov?</dt>
+      <dd>
+        A terminal text editor for people who work with data. It combines
+        Helix-style modal editing with a Jupyter notebook view and a table view
+        for CSV, Parquet and database files, so you can write code, run it and
+        inspect the results without switching tools. It is written in Rust and
+        runs in any modern terminal.
+      </dd>
+      <dt>Where did the name come from?</dt>
+      <dd>
+        It is named after <a href="https://en.wikipedia.org/wiki/Andrei_Sakharov">Andrei Sakharov</a>,
+        the Soviet physicist and human rights activist, who is less well known
+        in the West than he deserves to be. It is pronounced <em>sack-uh-rov</em>.
+      </dd>
+      <dt>What AI features are available?</dt>
+      <dd>
+        None. sakharov has no built-in AI assistant or code completion model;
+        completions come from your language servers. The editor itself was
+        written with heavy help from AI coding tools.
+      </dd>
+    </dl>
+  </div>
+</section>
+
+<section class="section band-dark" id="features">
+  <div class="wrap">
+    <h2 class="section-title">Features</h2>
+    <p class="section-intro">
+      One editor for the whole loop: write the code, run it in a notebook,
+      then look at the data it produced.
+    </p>
+
+    <div class="feature">
+      <div class="feature-text">
+        <p class="label">Text editing</p>
+        <h3>Modal editing, Helix-style</h3>
+        <p>
+          Select first, then act. Motions build a selection you can see before
+          you delete, change or yank it, so every edit is visible before it happens.
+        </p>
+        <ul class="clips">
+          <li><button type="button" data-clip="editing-highlighting">Tree-sitter syntax highlighting and code folding</button></li>
+          <li><button type="button" data-clip="editing-lsp">Language servers: diagnostics, hover docs, go-to-definition, code actions, format on save</button></li>
+          <li><button type="button" data-clip="editing-palette">Fuzzy command palette, file picker and symbol search</button></li>
+          <li><button type="button" data-clip="editing-themes">20+ built-in themes, plus your own</button></li>
+        </ul>
+      </div>
+      <figure class="shot player">
+        <video controls muted playsinline preload="metadata"></video>
+        <div class="shot-placeholder" hidden></div>
+      </figure>
+    </div>
+
+    <div class="feature">
+      <div class="feature-text">
+        <p class="label">Notebooks</p>
+        <h3>Jupyter notebooks in the terminal</h3>
+        <p>
+          Open an <code>.ipynb</code> and edit its cells with the same keys as
+          any other file. Cells run in a Python kernel from your project's
+          virtual environment.
+        </p>
+        <ul class="clips">
+          <li><button type="button" data-clip="notebook-images">Inline plots and images on terminals with the Kitty graphics protocol (Kitty, Ghostty, WezTerm)</button></li>
+          <li><button type="button" data-clip="notebook-lsp">Completions and diagnostics inside cells</button></li>
+          <li><button type="button" data-clip="notebook-tracebacks">Jump from a traceback straight to the failing line</button></li>
+          <li><button type="button" data-clip="notebook-export">Export to PDF, HTML and more with Quarto</button></li>
+        </ul>
+      </div>
+      <figure class="shot player">
+        <video controls muted playsinline preload="metadata"></video>
+        <div class="shot-placeholder" hidden></div>
+      </figure>
+    </div>
+
+    <div class="feature">
+      <div class="feature-text">
+        <p class="label">Tables &amp; databases</p>
+        <h3>Explore data, then query it</h3>
+        <p>
+          CSV, Parquet, JSON Lines and Arrow files open as a grid. Big files
+          are read through DuckDB a window at a time, so files larger than
+          memory open fine.
+        </p>
+        <ul class="clips">
+          <li><button type="button" data-clip="table-transforms">Sort, filter and group; summary statistics for any column</button></li>
+          <li><button type="button" data-clip="table-plots">Histograms, scatter and line plots, right in the terminal</button></li>
+          <li><button type="button" data-clip="table-sql">A SQL scratch buffer, with results opened as a grid</button></li>
+          <li><button type="button" data-clip="table-databases">Browse local DuckDB and SQLite files, or open a dataframe from your notebook</button></li>
+        </ul>
+      </div>
+      <figure class="shot player">
+        <video controls muted playsinline preload="metadata"></video>
+        <div class="shot-placeholder" hidden></div>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="section band-light contributing" id="contributing">
+  <div class="wrap">
+    <h2 class="section-title">Contributing</h2>
+    <div class="cols">
+      <div>
+        <h3>Open source, MIT licensed</h3>
+        <p>
+          sakharov is free to use, modify and redistribute under the
+          <a href="https://github.com/christian-johnson/sakharov/blob/main/LICENSE">MIT license</a>.
+          Bug reports, feature ideas and pull requests are all welcome.
+        </p>
+        <p>
+          The project is pre-1.0, so expect rough edges and the occasional
+          breaking change.
+        </p>
+      </div>
+      <div>
+        <h3>Get involved</h3>
+        <p>
+          Found a bug or something missing? Open an
+          <a href="https://github.com/christian-johnson/sakharov/issues">issue</a>.
+          Want to fix it yourself? Fork the repository and send a pull request.
+        </p>
+        <a class="button" href="https://github.com/christian-johnson/sakharov">github.com/christian-johnson/sakharov</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <span>sakharov &middot; MIT license</span>
+    <span>Named for <a href="https://en.wikipedia.org/wiki/Andrei_Sakharov">Andrei Sakharov</a></span>
+  </div>
+</footer>
+
+<script src="assets/clips.js"></script>
+</body>
+</html>
